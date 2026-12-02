@@ -158,8 +158,8 @@ fn a_rede_some_na_classificacao_e_a_nota_fica_guardada(cx: &mut TestAppContext) 
         "o site ainda não tem a nota: {no_site}"
     );
 
-    // A rede volta; ninguém refaz nada.
-    c.falhas.limpar();
+    // O selo e a lista abrem com a rede caída: de volta antes, a fila podia
+    // esvaziar e o selo sumir no meio do clique.
     c.b.ate(cx, "o selo da fila aparece no rodapé", |b, cx| {
         b.desenhado(cx, "rodape-fila")
     });
@@ -167,6 +167,8 @@ fn a_rede_some_na_classificacao_e_a_nota_fica_guardada(cx: &mut TestAppContext) 
     c.b.ate(cx, "a lista da fila abre", |b, cx| {
         b.desenhado(cx, "lista-da-fila")
     });
+    // A rede volta; ninguém refaz nada.
+    c.falhas.limpar();
     c.b.clicar(cx, "fila-tentar-agora");
     c.b.ate_na_api(cx, "a nota e a levada chegam ao site", || {
         let f = foto_no_painel(&c.site, &galeria, &fotos[0]).ok_or("sumiu")?;
