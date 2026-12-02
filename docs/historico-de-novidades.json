@@ -1,5 +1,15 @@
 [
   {
+    "versao": "0.1.206",
+    "data": "2026-12-02",
+    "titulo": "Duas marcas seguidas na mesma foto ficam sempre as duas.",
+    "importante": false,
+    "novidades": [
+      "Dar a nota e marcar a foto para levar em seguida (por exemplo, 5 e depois B, sem pausa) agora guarda as duas marcas. Antes, uma delas podia sumir e não chegar ao site. O mesmo vale para a cor, a bandeira e os ajustes da foto."
+    ],
+    "por_que_atualizar": "Para nenhuma marca feita com pressa se perder na seleção com o cliente."
+  },
+  {
     "versao": "0.1.205",
     "data": "2026-11-26",
     "titulo": "No Fedora, a versão nova chega pronta, sem compilar.",
