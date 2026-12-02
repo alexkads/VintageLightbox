@@ -6,7 +6,7 @@ use super::espera;
 use async_trait::async_trait;
 use domain::{
     entities::Photo,
-    repositories::PhotoRepository,
+    repositories::{MudancaNaFoto, PhotoRepository},
     value_objects::{ColorLabel, FilePath, Flag, PhotoId, Rating},
     DomainError, DomainResult,
 };
@@ -30,12 +30,17 @@ fn chave_da_foto(foto: &Photo) -> (String, String) {
 /// Implementação SQLite do PhotoRepository
 pub struct PhotoRepositoryImpl {
     pool: SqlitePool,
+    /// Uma mudança de cada vez — ver [`PhotoRepository::alterar`].
+    mudando: tokio::sync::Mutex<()>,
 }
 
 impl PhotoRepositoryImpl {
     /// Cria uma nova instância do repository
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            mudando: tokio::sync::Mutex::new(()),
+        }
     }
 
     /// Helper para converter row do banco em Photo
@@ -801,6 +806,18 @@ impl PhotoRepository for PhotoRepositoryImpl {
         }
 
         Ok(())
+    }
+
+    async fn alterar(&self, id: &PhotoId, mudanca: MudancaNaFoto) -> DomainResult<Photo> {
+        // 🔑 Segura da leitura à gravação: a mudança seguinte já lê esta.
+        let _uma_por_vez = self.mudando.lock().await;
+        let mut photo = self
+            .find_by_id(id)
+            .await?
+            .ok_or(DomainError::PhotoNotFound)?;
+        mudanca(&mut photo)?;
+        self.update(&photo).await?;
+        Ok(photo)
     }
 
     async fn atualizar_locais(&self, id: &PhotoId, locais: Option<&str>) -> DomainResult<()> {

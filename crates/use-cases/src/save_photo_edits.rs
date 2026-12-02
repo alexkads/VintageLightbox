@@ -1,4 +1,4 @@
-use domain::{repositories::PhotoRepository, value_objects::PhotoId, DomainError, DomainResult};
+use domain::{repositories::PhotoRepository, value_objects::PhotoId, DomainResult};
 use std::sync::Arc;
 
 /// Use Case: Salvar edições de uma foto
@@ -88,78 +88,79 @@ impl SavePhotoEditsUseCase {
         crop_flip_v: Option<bool>,
         parametros: Option<String>,
     ) -> DomainResult<()> {
-        let mut photo = self
-            .photo_repository
-            .find_by_id(&id)
-            .await?
-            .ok_or(DomainError::PhotoNotFound)?;
-
-        photo.set_edits(
-            Some(exposure),
-            Some(contrast),
-            Some(temperature),
-            Some(tint),
-            Some(highlights),
-            Some(shadows),
-            Some(whites),
-            Some(blacks),
-            Some(clarity),
-            Some(vibrance),
-            Some(saturation),
-            Some(tone_curve_shadows),
-            Some(tone_curve_darks),
-            Some(tone_curve_lights),
-            Some(tone_curve_highlights),
-            Some(hsl_red_sat),
-            Some(hsl_orange_sat),
-            Some(hsl_yellow_sat),
-            Some(hsl_green_sat),
-            Some(hsl_aqua_sat),
-            Some(hsl_blue_sat),
-            Some(hsl_purple_sat),
-            Some(hsl_magenta_sat),
-            Some(hsl_red_hue),
-            Some(hsl_orange_hue),
-            Some(hsl_yellow_hue),
-            Some(hsl_green_hue),
-            Some(hsl_aqua_hue),
-            Some(hsl_blue_hue),
-            Some(hsl_purple_hue),
-            Some(hsl_magenta_hue),
-            Some(hsl_red_lum),
-            Some(hsl_orange_lum),
-            Some(hsl_yellow_lum),
-            Some(hsl_green_lum),
-            Some(hsl_aqua_lum),
-            Some(hsl_blue_lum),
-            Some(hsl_purple_lum),
-            Some(hsl_magenta_lum),
-            Some(lens_distortion),
-            Some(lens_vignette_amount),
-            Some(lens_vignette_midpoint),
-            Some(nr_luminance),
-            Some(nr_color),
-            Some(sharpen_amount),
-            Some(sharpen_radius),
-            Some(split_shadow_hue),
-            Some(split_shadow_sat),
-            Some(split_highlight_hue),
-            Some(split_highlight_sat),
-            Some(split_balance),
-            Some(grain_amount),
-            Some(grain_size),
-            crop_x,
-            crop_y,
-            crop_width,
-            crop_height,
-            crop_rotation,
-            crop_angle,
-            crop_flip_h,
-            crop_flip_v,
-        )?;
-        // Os 53 acima são as colunas antigas; a revelação leva os 171 (D7).
-        photo.definir_parametros(parametros);
-        self.photo_repository.update(&photo).await?;
+        self.photo_repository
+            .alterar(
+                &id,
+                Box::new(move |photo| {
+                    photo.set_edits(
+                        Some(exposure),
+                        Some(contrast),
+                        Some(temperature),
+                        Some(tint),
+                        Some(highlights),
+                        Some(shadows),
+                        Some(whites),
+                        Some(blacks),
+                        Some(clarity),
+                        Some(vibrance),
+                        Some(saturation),
+                        Some(tone_curve_shadows),
+                        Some(tone_curve_darks),
+                        Some(tone_curve_lights),
+                        Some(tone_curve_highlights),
+                        Some(hsl_red_sat),
+                        Some(hsl_orange_sat),
+                        Some(hsl_yellow_sat),
+                        Some(hsl_green_sat),
+                        Some(hsl_aqua_sat),
+                        Some(hsl_blue_sat),
+                        Some(hsl_purple_sat),
+                        Some(hsl_magenta_sat),
+                        Some(hsl_red_hue),
+                        Some(hsl_orange_hue),
+                        Some(hsl_yellow_hue),
+                        Some(hsl_green_hue),
+                        Some(hsl_aqua_hue),
+                        Some(hsl_blue_hue),
+                        Some(hsl_purple_hue),
+                        Some(hsl_magenta_hue),
+                        Some(hsl_red_lum),
+                        Some(hsl_orange_lum),
+                        Some(hsl_yellow_lum),
+                        Some(hsl_green_lum),
+                        Some(hsl_aqua_lum),
+                        Some(hsl_blue_lum),
+                        Some(hsl_purple_lum),
+                        Some(hsl_magenta_lum),
+                        Some(lens_distortion),
+                        Some(lens_vignette_amount),
+                        Some(lens_vignette_midpoint),
+                        Some(nr_luminance),
+                        Some(nr_color),
+                        Some(sharpen_amount),
+                        Some(sharpen_radius),
+                        Some(split_shadow_hue),
+                        Some(split_shadow_sat),
+                        Some(split_highlight_hue),
+                        Some(split_highlight_sat),
+                        Some(split_balance),
+                        Some(grain_amount),
+                        Some(grain_size),
+                        crop_x,
+                        crop_y,
+                        crop_width,
+                        crop_height,
+                        crop_rotation,
+                        crop_angle,
+                        crop_flip_h,
+                        crop_flip_v,
+                    )?;
+                    // Os 53 acima são as colunas antigas; a revelação leva os 171 (D7).
+                    photo.definir_parametros(parametros);
+                    Ok(())
+                }),
+            )
+            .await?;
 
         Ok(())
     }
@@ -177,6 +178,7 @@ impl SavePhotoEditsUseCase {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use domain::DomainError;
     use domain::{entities::Photo, value_objects::FilePath};
     use mockall::mock;
     use mockall::predicate::*;

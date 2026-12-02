@@ -8,7 +8,6 @@ use domain::{
     entities::Photo,
     repositories::PhotoRepository,
     value_objects::{Flag, PhotoId},
-    DomainError,
 };
 use std::sync::Arc;
 
@@ -24,28 +23,28 @@ impl SetFlagUseCase {
 
     /// Define a flag para uma foto
     pub async fn execute(&self, id: PhotoId, flag: Flag) -> DomainResult<Photo> {
-        let photo_option = self.repo.find_by_id(&id).await?;
-
-        let mut photo = photo_option.ok_or(DomainError::PhotoNotFound)?;
-
-        photo.set_flag(flag);
-
-        self.repo.update(&photo).await?;
-
-        Ok(photo)
+        self.repo
+            .alterar(
+                &id,
+                Box::new(move |photo| {
+                    photo.set_flag(flag);
+                    Ok(())
+                }),
+            )
+            .await
     }
 
     /// Remove a flag de uma foto
     pub async fn remove_flag(&self, id: PhotoId) -> DomainResult<Photo> {
-        let photo_option = self.repo.find_by_id(&id).await?;
-
-        let mut photo = photo_option.ok_or(DomainError::PhotoNotFound)?;
-
-        photo.remove_flag();
-
-        self.repo.update(&photo).await?;
-
-        Ok(photo)
+        self.repo
+            .alterar(
+                &id,
+                Box::new(move |photo| {
+                    photo.remove_flag();
+                    Ok(())
+                }),
+            )
+            .await
     }
 }
 

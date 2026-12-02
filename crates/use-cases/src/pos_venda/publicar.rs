@@ -219,7 +219,7 @@ impl PublicarNoPosVendaUseCase {
     /// Foto que nunca subiu não é erro: é o caso normal de quem tira a nota de
     /// uma foto que nunca a teve.
     pub async fn remover_do_site(&self, sessao: &Sessao, id: &PhotoId) -> Result<(), String> {
-        let Some(mut photo) = self.fotos.find_by_id(id).await.map_err(|e| e.to_string())? else {
+        let Some(photo) = self.fotos.find_by_id(id).await.map_err(|e| e.to_string())? else {
             return Err("foto não está mais no catálogo".into());
         };
         let Some(remoto) = photo.id_no_site().map(str::to_string) else {
@@ -228,8 +228,8 @@ impl PublicarNoPosVendaUseCase {
 
         let recusa = self.api.remover_foto(sessao, &remoto).await.err();
 
-        photo.definir_id_no_site(None);
-        self.fotos.update(&photo).await.map_err(|e| e.to_string())?;
+        // Só depois da ida à rede, e sem regravar o que foi lido antes dela.
+        self.gravar_id_no_site(id, None).await?;
 
         match recusa {
             // 404 é "já não está lá", e isso é o desfecho desejado.
@@ -266,15 +266,33 @@ impl PublicarNoPosVendaUseCase {
                 Err(erro) => return Err(erro.to_string()),
             }
         }
-        let mut atual = self
-            .fotos
-            .find_by_id(id)
+        self.fotos
+            .alterar(
+                id,
+                Box::new(|atual| {
+                    atual.set_flag(domain::value_objects::Flag::Reject);
+                    atual.definir_id_no_site(None);
+                    Ok(())
+                }),
+            )
             .await
-            .map_err(|e| e.to_string())?
-            .unwrap_or(photo);
-        atual.set_flag(domain::value_objects::Flag::Reject);
-        atual.definir_id_no_site(None);
-        self.fotos.update(&atual).await.map_err(|e| e.to_string())
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Grava só a mudança do id remoto, sobre a foto como está **agora**.
+    async fn gravar_id_no_site(&self, id: &PhotoId, remoto: Option<String>) -> Result<(), String> {
+        self.fotos
+            .alterar(
+                id,
+                Box::new(move |atual| {
+                    atual.definir_id_no_site(remoto);
+                    Ok(())
+                }),
+            )
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     /// Tira do site a foto pelo id **dela lá** — o último passo do resgate da
@@ -473,12 +491,7 @@ impl PublicarNoPosVendaUseCase {
         // voltava a zero, e a foto chegava ao site sem ela. O ensaio sobe
         // enquanto se classifica (C20), então essa janela é a regra, não o
         // acaso.
-        let mut atual = match self.fotos.find_by_id(id).await {
-            Ok(Some(atual)) => atual,
-            _ => photo,
-        };
-        atual.definir_id_no_site(Some(enviada.id));
-        if let Err(erro) = self.fotos.update(&atual).await {
+        if let Err(erro) = self.gravar_id_no_site(id, Some(enviada.id)).await {
             eprintln!("⚠️ [Pós-venda] {nome} subiu, mas o id do site não foi gravado: {erro}");
         }
 

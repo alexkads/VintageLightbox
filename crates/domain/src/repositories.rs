@@ -10,6 +10,9 @@ use crate::{
 };
 use async_trait::async_trait;
 
+/// O que muda na foto, dentro de [`PhotoRepository::alterar`].
+pub type MudancaNaFoto = Box<dyn FnOnce(&mut Photo) -> DomainResult<()> + Send>;
+
 /// Repository para persistência de Photos
 #[async_trait]
 pub trait PhotoRepository: Send + Sync {
@@ -31,6 +34,27 @@ pub trait PhotoRepository: Send + Sync {
     /// quiserem: se as máscaras andassem aqui, qualquer um deles poderia
     /// devolver ao banco a versão velha delas.
     async fn update(&self, photo: &Photo) -> DomainResult<()>;
+
+    /// Lê a foto, aplica a mudança e grava, **num passo só**. `PhotoNotFound`
+    /// se ela não existe; com `Err` na mudança, nada é gravado.
+    ///
+    /// 🚨 **É este o caminho de toda mudança numa foto do catálogo, e não
+    /// `find_by_id` + `update`.** O `update` regrava a linha inteira, e cada
+    /// tecla grava numa tarefa própria: o `5` e o `B` dados em seguida liam a
+    /// mesma foto, e o que gravava por último devolvia o valor velho do outro
+    /// — a foto levada reaparecia sem a marca ao reabrir o app (02/dez/2026).
+    ///
+    /// O padrão serve aos dublês, que não têm concorrência; o repositório de
+    /// verdade segura uma mudança de cada vez.
+    async fn alterar(&self, id: &PhotoId, mudanca: MudancaNaFoto) -> DomainResult<Photo> {
+        let mut photo = self
+            .find_by_id(id)
+            .await?
+            .ok_or(crate::DomainError::PhotoNotFound)?;
+        mudanca(&mut photo)?;
+        self.update(&photo).await?;
+        Ok(photo)
+    }
 
     /// Grava **só** a revelação local (máscaras e retoques) de uma foto — `None`
     /// apaga. `PhotoNotFound` se a foto não existe.

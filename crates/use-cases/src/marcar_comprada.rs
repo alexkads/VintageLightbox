@@ -5,8 +5,7 @@
 //! hoje ela não era gravada — era só qual botão se apertava na exportação.
 
 use domain::{
-    entities::Photo, repositories::PhotoRepository, value_objects::PhotoId, DomainError,
-    DomainResult,
+    entities::Photo, repositories::PhotoRepository, value_objects::PhotoId, DomainResult,
 };
 use std::sync::Arc;
 
@@ -22,20 +21,19 @@ impl MarcarCompradaUseCase {
     /// `true` marca, `false` desmarca. Idempotente: marcar o que já está
     /// marcado não reescreve a data (ver `Photo::marcar_comprada`).
     pub async fn execute(&self, id: PhotoId, comprada: bool) -> DomainResult<Photo> {
-        let mut photo = self
-            .repo
-            .find_by_id(&id)
-            .await?
-            .ok_or(DomainError::PhotoNotFound)?;
-
-        if comprada {
-            photo.marcar_comprada();
-        } else {
-            photo.desmarcar_comprada();
-        }
-
-        self.repo.update(&photo).await?;
-        Ok(photo)
+        self.repo
+            .alterar(
+                &id,
+                Box::new(move |photo| {
+                    if comprada {
+                        photo.marcar_comprada();
+                    } else {
+                        photo.desmarcar_comprada();
+                    }
+                    Ok(())
+                }),
+            )
+            .await
     }
 }
 
@@ -43,6 +41,7 @@ impl MarcarCompradaUseCase {
 mod tests {
     use super::*;
     use domain::value_objects::FilePath;
+    use domain::DomainError;
     use mockall::mock;
     use mockall::predicate::*;
 

@@ -7,7 +7,7 @@ use domain::{
     entities::Photo,
     repositories::PhotoRepository,
     value_objects::{PhotoId, Rating},
-    DomainError, DomainResult,
+    DomainResult,
 };
 use std::sync::Arc;
 
@@ -24,40 +24,29 @@ impl RatePhotoUseCase {
 
     /// Classifica uma foto com rating (0-5 estrelas)
     pub async fn execute(&self, photo_id: PhotoId, rating: Rating) -> DomainResult<Photo> {
-        // Buscar foto no repositório
-        let photo_option = self.photo_repository.find_by_id(&photo_id).await?;
-
-        let mut photo = photo_option.ok_or(DomainError::PhotoNotFound)?;
-
-        // Aplicar rating
-        photo.rate(rating)?;
-
-        // Persistir mudança
-        self.photo_repository.update(&photo).await?;
-
-        Ok(photo)
+        self.photo_repository
+            .alterar(&photo_id, Box::new(move |photo| photo.rate(rating)))
+            .await
     }
 
     /// Remove rating de uma foto
     pub async fn unrate(&self, photo_id: PhotoId) -> DomainResult<Photo> {
-        // Buscar foto no repositório
-        let photo_option = self.photo_repository.find_by_id(&photo_id).await?;
-
-        let mut photo = photo_option.ok_or(DomainError::PhotoNotFound)?;
-
-        // Remover rating
-        photo.unrate();
-
-        // Persistir mudança
-        self.photo_repository.update(&photo).await?;
-
-        Ok(photo)
+        self.photo_repository
+            .alterar(
+                &photo_id,
+                Box::new(move |photo| {
+                    photo.unrate();
+                    Ok(())
+                }),
+            )
+            .await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use domain::DomainError;
     use domain::{repositories::PhotoRepository, value_objects::FilePath};
     use mockall::mock;
     use mockall::predicate::*;
