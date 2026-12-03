@@ -24,9 +24,12 @@ fn fila(cx: &mut TestAppContext, c: &Cena) -> crate::sincronizacao::Situacao {
 
 /// A rede volta, e o operador pede "Tentar agora" no selo do rodapé — a fila
 /// não espera o fim da pausa dela.
+///
+/// 🚨 **O selo e a lista abrem com a rede ainda caída.** O selo acende pela
+/// vigia da raiz, que olha a fila a cada segundo do relógio do teste; a fila
+/// anda no relógio de verdade. Com a rede de volta antes, ela esvaziava entre
+/// uma olhada e outra, e o selo nunca aparecia (02/12/2026, máquina carregada).
 fn a_internet_volta(cx: &mut TestAppContext, c: &Cena) {
-    c.falhas.limpar();
-    // O selo acende pela vigia da raiz, que olha a fila a cada segundo.
     c.b.ate(cx, "o selo da fila aparece no rodapé", |b, cx| {
         b.desenhado(cx, "rodape-fila")
     });
@@ -34,6 +37,7 @@ fn a_internet_volta(cx: &mut TestAppContext, c: &Cena) {
     c.b.ate(cx, "a lista da fila abre", |b, cx| {
         b.desenhado(cx, "lista-da-fila")
     });
+    c.falhas.limpar();
     c.b.clicar(cx, "fila-tentar-agora");
 }
 

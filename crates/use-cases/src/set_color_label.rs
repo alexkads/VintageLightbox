@@ -7,7 +7,7 @@ use domain::{
     entities::Photo,
     repositories::PhotoRepository,
     value_objects::{ColorLabel, PhotoId},
-    DomainError, DomainResult,
+    DomainResult,
 };
 use std::sync::Arc;
 
@@ -24,40 +24,35 @@ impl SetColorLabelUseCase {
 
     /// Define o color label de uma foto
     pub async fn execute(&self, photo_id: PhotoId, color_label: ColorLabel) -> DomainResult<Photo> {
-        // Buscar foto no repositório
-        let photo_option = self.photo_repository.find_by_id(&photo_id).await?;
-
-        let mut photo = photo_option.ok_or(DomainError::PhotoNotFound)?;
-
-        // Aplicar color label
-        photo.set_color_label(color_label);
-
-        // Persistir mudança
-        self.photo_repository.update(&photo).await?;
-
-        Ok(photo)
+        self.photo_repository
+            .alterar(
+                &photo_id,
+                Box::new(move |photo| {
+                    photo.set_color_label(color_label);
+                    Ok(())
+                }),
+            )
+            .await
     }
 
     /// Remove o color label de uma foto
     pub async fn clear(&self, photo_id: PhotoId) -> DomainResult<Photo> {
-        // Buscar foto no repositório
-        let photo_option = self.photo_repository.find_by_id(&photo_id).await?;
-
-        let mut photo = photo_option.ok_or(DomainError::PhotoNotFound)?;
-
-        // Remover color label
-        photo.remove_color_label();
-
-        // Persistir mudança
-        self.photo_repository.update(&photo).await?;
-
-        Ok(photo)
+        self.photo_repository
+            .alterar(
+                &photo_id,
+                Box::new(move |photo| {
+                    photo.remove_color_label();
+                    Ok(())
+                }),
+            )
+            .await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use domain::DomainError;
     use domain::{repositories::PhotoRepository, value_objects::FilePath};
     use mockall::mock;
     use mockall::predicate::*;
