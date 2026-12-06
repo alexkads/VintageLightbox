@@ -1,29 +1,63 @@
 ---
 name: maquina-de-testes-fedora
-description: Use a máquina Fedora de testes via Tailscale para compilar, empacotar e validar o VintageLightbox em Linux ou na VM Windows 11. Acione para RPM, MSIX, Windows Installer, GNOME/Wayland, GPU, testes de instaladores ou builds longos na oficina.
+description: Acesse a oficina Fedora via Tailscale e SSH para compilar, empacotar e validar o VintageLightbox no Fedora ou na VM Windows 11 do libvirt. Use para RPM, MSIX, testes de instaladores, Wayland e builds longos na oficina.
 ---
 
 # Máquina de testes Fedora
 
-Use o Fedora da oficina para builds e testes Linux e a VM Windows 11 para executar e validar pacotes Windows. A oficina faz o papel do CI para esses testes.
+A oficina roda os builds do VintageLightbox e hospeda as VMs `vlb-fedora44` e
+`vlb-win11` em QEMU/KVM. O Virt-Manager é a interface opcional do mesmo libvirt.
+Faça a preparação, a instalação e os testes remotamente por SSH. A sessão
+gráfica do host não é requisito.
 
-## Verificar acesso
+## Acesso
 
-1. Confira o host local com `hostname`. Se já estiver no Fedora, execute os comandos diretamente.
-2. No Mac, tente `ssh -o BatchMode=yes -o ConnectTimeout=10 fedora 'hostname; cat /etc/fedora-release'`.
-3. Se falhar, verifique o alias com `ssh -G fedora` e conectividade com `tailscale status` ou o aplicativo Tailscale. O guia local `../AMBIENTE-DE-TESTES.md` registra o MagicDNS e o diagnóstico. Preserve a verificação da chave SSH. Se o executor bloquear rede ou a VPN estiver indisponível, informe a falha observada e prossiga com verificações locais que façam sentido.
-4. Para confirmar acesso à VM, execute `ssh -o BatchMode=yes -o ConnectTimeout=10 win11 'whoami'`. Do Fedora, também pode usar o alias `win11`. Uma falha na VM não implica que o Fedora esteja offline.
+- No Mac, use `ssh -o BatchMode=yes -o ConnectTimeout=10 fedora`. Se o MagicDNS
+  falhar, consulte `tailscale status` e use `ssh -o HostName=<ipv4-atual> fedora`
+  com o IPv4 do nó de testes. Preserve a verificação da chave SSH.
+- No Fedora, liste as VMs com `sudo -n virsh -c qemu:///system list --all`.
+  Use `virsh start <nome>` e `virsh shutdown <nome>` com o mesmo privilégio.
+  Antes de desligar uma VM compartilhada, consulte o marcador
+  `~/oficina/.vm-em-uso` e, para o Windows, a função `vm_em_uso` em
+  `~/oficina/bin/ambiente.sh`. Preserve sessões e marcadores de terceiros.
+- Use `ssh win11` do Mac ou do Fedora, ou `~/oficina/bin/win 'whoami'` no
+  Fedora. No Mac, o alias usa o Fedora como salto para a rede privada da VM.
+  Se precisar ver o console da VM, use
+  `~/oficina/bin/win --tela arquivo.png` ou `virsh screenshot`.
 
-## Compilar e conferir Linux
+## Build e RPM
 
-- Trabalhe em uma cópia isolada sob `~/oficina/trabalho/<tarefa>`. A bateria atualiza os clones em `~/oficina/repos`; mantenha suas alterações fora deles.
-- Carregue `~/oficina/bin/ambiente.sh`, configure `CARGO_TARGET_DIR` em `~/oficina/target/<tarefa>` e use `flock ~/oficina/.trava-compilacao <comando>` para serializar builds pesados. Registre o log e o código de saída.
-- No VintageLightbox, gere o RPM com `./scripts/empacotar-rpm.sh` e recolha o artefato de `dist/fedora/`. Confira metadados e conteúdo com `rpm -qip` e `rpm -qlp`. Valide a instalação com DNF em ambiente isolado e diferencie o teste de pacote do teste gráfico em GNOME/Wayland. Use catálogo e fotos de teste.
-- Para acompanhar a bateria, leia `~/oficina/relatorios/ultimo/resumo.md` e consulte o log do passo relevante.
+- Use uma cópia isolada em `~/oficina/trabalho/<tarefa>` e
+  `CARGO_TARGET_DIR=~/oficina/target/<tarefa>`. Carregue
+  `~/oficina/bin/ambiente.sh` e serialize builds pesados com
+  `flock ~/oficina/.trava-compilacao <comando>`. Preserve os clones em
+  `~/oficina/repos`, que são atualizados pela bateria.
+- Gere o RPM com `./scripts/empacotar-rpm.sh`. Recolha o artefato em
+  `dist/fedora/` e confira `rpm -qip` e `rpm -qlp`. Na VM, instale com DNF,
+  confira `--versao`, abra com `VLB_CATALOG` e `VLB_CONTROLE` apontando para
+  pastas descartáveis, capture a janela e confirme a remoção.
+- Em teste Wayland remoto, o GPUI precisa de dispositivos de entrada. O ensaio
+  validado usa Weston sobre Xvfb dentro da VM. Weston com backend headless
+  sozinho não fornece o seat que o GPUI espera. Esse ensaio usa renderização
+  por software. Para medir GPU, use hardware adequado.
+- Se a VM resolver nomes, mas o DNF não conseguir sair, um túnel SOCKS
+  temporário pela conexão SSH do Fedora para a VM permite verificar e concluir
+  a instalação sem mudar firewall, DNS ou a VPN do host.
 
-## Validar Windows
+## Build e MSIX
 
-- A VM do VirtualBox se chama `Windows 11 Testes`. Use PowerShell via `ssh win11` ou `~/oficina/bin/win` no Fedora. Confira o estado com `VBoxManage list runningvms`.
-- Antes de suspender, desligar ou restaurar a VM, carregue `~/oficina/bin/ambiente.sh` e verifique `vm_em_uso`. Se ocupada, preserve o estado. Coordene testes longos com o marcador existente `~/oficina/.vm-em-uso` sem sobrescrever nem remover o marcador de outra sessão.
-- Para ensaiar o instalador legado em clone isolado, use `~/oficina/bin/testar-instalador-windows.sh <ref>` e leia os relatórios. Para um novo pacote, transfira o artefato para um ambiente de teste e valide instalação limpa, atualização e abertura na sessão gráfica. A VM usa renderização por software. Teste GPU e desempenho em hardware adequado.
-- Preserve instalações e catálogos de produção e arquivos de outras sessões. Recolha os artefatos e limpe os arquivos descartáveis criados pela tarefa. Evite incluir credenciais em comandos, logs ou relatórios.
+- A `vlb-win11` tem Windows 11 Enterprise Evaluation x64, Secure Boot, TPM 2.0,
+  SSH, Windows SDK, Rust GNU e MSYS2. Use uma cópia isolada dentro do convidado.
+  Ao criar tar no macOS, exclua metadados AppleDouble (`COPYFILE_DISABLE=1`
+  e `--exclude '._*'`). O SQLx interpreta esses arquivos como migrações.
+- Gere com `scripts/empacotar-msix.ps1`. Para instalação na VM, use a
+  identidade e o certificado de teste. Confira assinatura, instalação limpa,
+  abertura, atualização e remoção com dados de teste. Na oficina,
+  `Add-AppxPackage` diretamente na sessão OpenSSH falhou ao inicializar o PLM
+  (`0x80070005`). Dispare a instalação por uma tarefa interativa na sessão
+  do usuário do convidado, que pode ser criada e iniciada pelo SSH. Use a mesma
+  sessão para abrir o executável e confira a janela por screenshot ou pela CLI
+  `vlb`.
+- Recolha o pacote, o log e o código de saída. Os relatórios da oficina ficam
+  em `~/oficina/relatorios/`. Use uma pasta por tarefa e mantenha credenciais
+  e catálogos de produção fora dos testes.

@@ -1,8 +1,9 @@
-# Empacotamento — o que sobrou, e por que não se apaga
+# Empacotamento
 
 > *"Não precisa de .dmg e appveyor!"* — dono, 27/set/2026.
 
-**Não há mais pacote.** Todo balcão — macOS, Windows e Linux — instala e se atualiza **compilando
+O RPM local do Fedora e o MSIX do Windows são opções para distribuir o app pronto.
+O instalador tradicional de macOS, Windows e Linux instala e se atualiza **compilando
 o `main`** pelo [`scripts/instalar-vintagelightbox-gpui.cmd`](../scripts/instalar-vintagelightbox-gpui.cmd).
 Naquele dia o próprio dono confirmou o caminho nos três sistemas: a 0.1.25 chegou ao Mac e ao Fedora
 dele pelo script, antes de o pacote do macOS terminar de compilar, e sem conta de desenvolvedor
@@ -155,6 +156,68 @@ Num Fedora com o RPM instalado, a atualização tenta, nesta ordem:
   compilar, ele põe o binário dele no lugar, como sempre.
 - ⚠️ Um `.rpm` gerado no Fedora N instala no N e nos seguintes: a fedora é Fedora 45, e um balcão
   num Fedora mais antigo não acha o `fc<N>` dele e compila pelo script.
+- O `empacotar-rpm.sh` confere, antes de empacotar, que o binário responde `--versao` com a versão do
+  `Cargo.toml`: um RPM com binário de outra versão faria o ajudante instalar e o app pedir de novo.
+
+## O `.msix` do Windows
+
+O [`scripts/empacotar-msix.ps1`](../scripts/empacotar-msix.ps1) gera um pacote
+**x64** com o app, a CLI, as três DLLs do MinGW, ícones e licença.
+O Windows disponibiliza a CLI como `vintagelightbox-vlb.exe`. No pacote de
+teste, o comando é `vintagelightbox-vlb-testes.exe`.
+Execute em Windows com o Windows SDK (`makeappx`, `signtool` e `fxc`), Rust
+`stable-x86_64-pc-windows-gnu` e MSYS2 preparados pelo instalador tradicional.
+O script não instala ferramentas nem o pacote. A saída fica em `dist/windows/`,
+com metadados e SHA-256 em um JSON ao lado do MSIX.
+
+Para compilar e assinar com um certificado de assinatura de código que já esteja
+em `Cert:\CurrentUser\My`, com chave privada:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\empacotar-msix.ps1 -Certificado <thumbprint>
+```
+
+O Publisher do manifesto vem do Subject do certificado. Preserve essa identidade
+nas próximas versões. O certificado de distribuição precisa ser confiável nas
+máquinas de destino; o script não compra nem provisiona uma assinatura pública.
+Veja a [documentação de assinatura da Microsoft](https://learn.microsoft.com/en-us/windows/msix/package/sign-app-package-using-signtool).
+
+Para a VM de testes, use `-CertificadoDeTeste`. Isso cria/reutiliza um certificado
+local e a identidade separada `RecordarFotos.VintageLightbox.Testes`. A chave
+privada permanece no repositório de certificados; somente o `.cer` público sai
+junto do pacote. Esse certificado não serve como assinatura pública de produção.
+
+```powershell
+# Reaproveitar uma compilação otimizada da mesma versão do Cargo.toml:
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\empacotar-msix.ps1 `
+  -Binario C:\build\ui-gpui.exe -Cli C:\build\vlb.exe -CertificadoDeTeste
+# A pasta de DLLs padrão é C:\msys64\mingw64\bin; altere com -PastaDll.
+# Para compilar com menos memória, pode usar -Perfil instalador.
+
+# Somente na VM de testes, PowerShell como administrador:
+Import-Certificate -FilePath .\dist\windows\RecordarFotos.VintageLightbox.Testes.cer `
+  -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+# Na conta do operador de teste:
+Add-AppxPackage -Path .\dist\windows\RecordarFotos.VintageLightbox.Testes-<versao>-x64.msix
+Get-AppxPackage -Name RecordarFotos.VintageLightbox.Testes
+# Abra VintageLightbox (Teste MSIX) pelo menu Iniciar.
+Get-AppxPackage -Name RecordarFotos.VintageLightbox.Testes | Remove-AppxPackage
+```
+
+A versão do workspace `0.1.200` vira `0.1.200.0`; `-VersaoPacote` permite informar
+os quatro componentes para ensaiar atualização na VM. Cada componente deve estar
+entre 0 e 65535. Instale o MSIX mais recente com `Add-AppxPackage` para atualizar,
+mantendo nome, Publisher e arquitetura. Encerre o app antes da atualização.
+O pacote é gerenciado pelo Windows; o app não tenta recompilar outra instalação.
+Ainda não há feed `.appinstaller` nem atualização automática do MSIX.
+
+O manifesto desabilita a virtualização de escrita no AppData, para manter o
+catálogo e os dados do app após a remoção (veja [virtualização no MSIX](https://learn.microsoft.com/en-us/windows/msix/desktop/flexible-virtualization)).
+Use `VLB_CATALOG` e `VLB_CONTROLE` em pastas exclusivas durante os testes. Não
+inclua catálogo, credenciais nem modelos opcionais de IA no pacote. A IA opcional
+continua precisando dos pré-requisitos do seu backend, como o Visual C++ Runtime.
+A VM permite validar instalação e abertura com renderização por software;
+GPU, câmera e impressão precisam de teste no hardware de destino.
 
 ## Trocar o ícone
 
