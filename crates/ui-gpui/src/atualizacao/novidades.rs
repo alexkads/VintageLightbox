@@ -202,6 +202,8 @@ pub enum JeitoDaInstalacao {
     Compilado,
     /// O pacote assinado (perfil `release`).
     Pacote,
+    /// O pacote MSIX, gerenciado pelo Windows.
+    Msix,
     /// Quem desenvolve (`debug`).
     Desenvolvimento,
 }
@@ -217,6 +219,22 @@ impl JeitoDaInstalacao {
 }
 
 pub fn jeito_desta_instalacao() -> JeitoDaInstalacao {
+    // O RPM (#55) não entra aqui: o binário dele sai do perfil `instalador` e se
+    // enxerga como "compilado", para a atualização tentar o RPM antes do script.
+    // A identidade do processo vem do Windows, independentemente do volume ou caminho.
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+        use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+        let mut tamanho = 0;
+        // SAFETY: tamanho aponta para um u32 valido. Com buffer nulo e tamanho zero,
+        // a API apenas consulta o tamanho necessario; nao escreve uma string.
+        if unsafe { GetCurrentPackageFullName(&mut tamanho, std::ptr::null_mut()) }
+            == ERROR_INSUFFICIENT_BUFFER
+        {
+            return JeitoDaInstalacao::Msix;
+        }
+    }
     JeitoDaInstalacao::do_texto(env!("VLB_JEITO_DE_INSTALAR"))
 }
 
