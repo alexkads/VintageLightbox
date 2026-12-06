@@ -1,5 +1,16 @@
 [
   {
+    "versao": "0.1.207",
+    "data": "2026-12-06",
+    "titulo": "Computador novo com Fedora instala o app pronto, sem compilar.",
+    "importante": false,
+    "novidades": [
+      "Num computador novo com Fedora 44 ou mais novo, o instalador baixa o VintageLightbox já pronto e abre em segundos, sem passar meia hora compilando. Se o pacote não estiver disponível, ele compila como antes.",
+      "Correções internas de estabilidade."
+    ],
+    "por_que_atualizar": "Para o próximo computador do balcão ficar pronto mais rápido."
+  },
+  {
     "versao": "0.1.206",
     "data": "2026-12-02",
     "titulo": "Duas marcas seguidas na mesma foto ficam sempre as duas.",
