@@ -9,8 +9,14 @@
 #
 # `--origin-dev` é o que o `make producao` do e-commerce usa: o app e a API saem
 # do `origin/dev` dos dois repositórios (o que vai virar `main`), em worktrees
-# próprias e descartáveis — e não do que estiver no disco destes checkouts, que
-# outras sessões dividem.
+# próprias — e não do que estiver no disco destes checkouts, que outras sessões
+# dividem. As worktrees moram num caminho fixo por máquina e ficam entre as
+# rodadas (#61): o cache do Rust é guardado pelo caminho da pasta
+# (`build-dir` = `~/.cargo/build/<hash do caminho>`), e uma pasta nova a cada
+# rodada compilava tudo do zero — o `recordarfotos/producao #18` estourou as 2 h
+# assim, em 10/12/2026, e deixou 6 GB órfãos em `~/.cargo/build`.
+#
+#   VLB_E2E_PASTA=<pasta>   onde ficam as worktrees (padrão ~/.cache/vlb-e2e-ciclo)
 #
 # Precisa do e-commerce ao lado (`../recordarfotos-e-commerce`, ou
 # `VLB_ECOMMERCE=<pasta>`) e do Docker de pé. Nada sai da máquina: o
@@ -58,7 +64,8 @@ done
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/e2e-ciclo.XXXXXX")"
 SERVIDOR_PID=""
-WORKTREES=()
+PASTA="${VLB_E2E_PASTA:-$HOME/.cache/vlb-e2e-ciclo}"
+TRAVA=""
 encerrar() {
     local status=$?
     # Fechar o stdin é o "pode ir": o servidor solta os contêineres e sai.
@@ -74,38 +81,77 @@ encerrar() {
         echo "── as últimas linhas do servidor ──" >&2
         tail -20 "$TMP/servidor.log" >&2
     fi
-    for par in "${WORKTREES[@]+"${WORKTREES[@]}"}"; do
-        git -C "${par%%|*}" worktree remove --force "${par#*|}" >/dev/null 2>&1 || true
-    done
+    # As worktrees ficam: o cache quente é o motivo de elas terem caminho fixo.
+    if [ -n "$TRAVA" ]; then rm -rf "$TRAVA"; fi
     rm -rf "$TMP"
     exit "$status"
 }
 trap encerrar EXIT
 trap 'exit 130' INT TERM
 
-# 🌿 `--origin-dev`: o código que vai para o `main`, em worktrees próprias. O
-# cache de compilação vem clonado do checkout (APFS: cópia sem custo de disco);
-# fora do macOS a worktree usa o `target` do checkout.
+# 🌿 `--origin-dev`: o código que vai para o `main`, em worktrees de caminho
+# fixo (`$PASTA/app` e `$PASTA/ecommerce`), reaproveitadas a cada rodada: só os
+# arquivos que mudaram no `origin/dev` ganham data nova, e só o que depende deles
+# recompila. Fora do macOS (a fedora), o `target` é o do checkout, como antes.
+
+# 🔒 Uma rodada por vez nas mesmas worktrees. A trava é uma pasta com o PID;
+# a de um processo que já morreu é retomada.
+travar() {
+    mkdir -p "$PASTA"
+    local trava="$PASTA/.trava"
+    for _ in $(seq 1 240); do
+        if mkdir "$trava" 2>/dev/null; then
+            echo $$ >"$trava/pid"
+            TRAVA="$trava"
+            return 0
+        fi
+        local dono
+        dono=$(cat "$trava/pid" 2>/dev/null || true)
+        if [ -n "$dono" ] && ! kill -0 "$dono" 2>/dev/null; then
+            echo "🔓 trava de uma rodada que morreu (PID $dono): retomando"
+            rm -rf "$trava"
+            continue
+        fi
+        echo "⏳ outra rodada do ciclo usa $PASTA (PID ${dono:-?}); esperando…"
+        sleep 15
+    done
+    falhar "outra rodada do ciclo segura $PASTA há uma hora"
+}
+
+# A worktree de `repo` em `destino`, no `origin/dev`. Se ela já existe e é deste
+# repositório, só anda (o `target`, ignorado pelo git, fica); se é de outro
+# clone do mesmo projeto (o checkout de trabalho e o do RPW dividem a pasta) ou
+# está quebrada, é refeita — o cache não se perde, porque ele é do caminho.
 worktree_do_dev() {
-    local repo="$1" destino="$2" alvo_do_repo="$3" alvo_da_worktree="$4"
+    local repo="$1" destino="$2"
     git -C "$repo" fetch -q origin dev
-    git -C "$repo" worktree add -q --detach "$destino" origin/dev
-    WORKTREES+=("$repo|$destino")
-    if [ "$(uname -s)" = Darwin ] && [ -d "$alvo_do_repo/debug" ]; then
-        mkdir -p "$alvo_da_worktree"
-        cp -cR "$alvo_do_repo/debug" "$alvo_da_worktree/debug"
-        rm -rf "$alvo_da_worktree/debug/incremental"
+    local deste_repo dela=""
+    deste_repo=$(cd "$repo" && cd "$(git rev-parse --git-common-dir)" && pwd -P)
+    if [ -e "$destino/.git" ]; then
+        dela=$(cd "$destino" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P || true)
     fi
+    if [ -n "$dela" ] && [ "$dela" = "$deste_repo" ]; then
+        git -C "$destino" checkout -q -f --detach origin/dev
+        git -C "$destino" clean -fdq
+        return 0
+    fi
+    case "$destino" in "$PASTA"/?*) ;; *) falhar "destino fora de $PASTA: $destino" ;; esac
+    rm -rf "$destino"
+    # O registro dela no clone antigo também sai, para não ficar `prunable`.
+    if [ -n "$dela" ]; then git --git-dir="$dela" worktree prune 2>/dev/null || true; fi
+    git -C "$repo" worktree prune
+    git -C "$repo" worktree add -q --detach "$destino" origin/dev
 }
 if [ "$ORIGIN_DEV" = 1 ]; then
-    echo "🌿 o app e a API do origin/dev, em worktrees próprias…"
-    worktree_do_dev "$RAIZ" "$TMP/app" "$RAIZ/target" "$TMP/app/target"
-    worktree_do_dev "$ECOMMERCE" "$TMP/ecommerce" "$ECOMMERCE/backend/target" "$TMP/ecommerce/backend/target"
+    travar
+    echo "🌿 o app e a API do origin/dev, nas worktrees de $PASTA…"
+    worktree_do_dev "$RAIZ" "$PASTA/app"
+    worktree_do_dev "$ECOMMERCE" "$PASTA/ecommerce"
     if [ "$(uname -s)" != Darwin ]; then
         export CARGO_TARGET_DIR_APP="$RAIZ/target" CARGO_TARGET_DIR_API="$ECOMMERCE/backend/target"
     fi
-    RAIZ="$TMP/app"
-    ECOMMERCE="$TMP/ecommerce"
+    RAIZ="$PASTA/app"
+    ECOMMERCE="$PASTA/ecommerce"
 fi
 BACKEND="$ECOMMERCE/backend"
 [ -f "$BACKEND/crates/e2e-tests/src/bin/servidor-do-ciclo/main.rs" ] ||
