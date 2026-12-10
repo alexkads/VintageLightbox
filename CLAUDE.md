@@ -171,6 +171,9 @@ atualização do próprio app. No Windows ele só fazia `cargo check`, sem ligar
   pago depois da reserva vencer, para foto já vendida no balcão, vira "a estornar"). As
   falhas vêm do proxy de falhas do `servidor-do-ciclo`. O `make producao` do e-commerce o roda
   (`--origin-dev`) antes de subir o app ou o backend; vermelho, nada sobe. Precisa do Docker.
+  As worktrees do `--origin-dev` moram em `~/.cache/vlb-e2e-ciclo` e ficam entre as rodadas
+  (#61): o cache do Rust é guardado pelo caminho, e uma pasta nova por rodada compilava tudo do
+  zero (19 min frio; 3 min quente, quase tudo teste). Não é sobra: apagar a pasta só esfria o cache.
   🚨 **Rodada verde não basta: leia o log inteiro** — o aviso de foco perdido passou verde uma vez.
 - **Uma versão que não compila num balcão não quebra nada**: o instalador compila numa pasta à parte,
   confere o app novo (`--versao`) e só então troca, guardando o anterior. O custo é o balcão ficar
