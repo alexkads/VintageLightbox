@@ -90,11 +90,12 @@ impl TelaDaProjecao {
     }
 
     /// O cabeçalho da Projeção, no lugar do das Sessões.
-    pub fn cabecalho<F: Fn() + 'static>(
+    pub fn cabecalho<F: Fn() + 'static, T: Fn() + 'static>(
         &self,
         ao_voltar: F,
+        ao_trocar: T,
         barra: SidebarState,
-    ) -> impl View + use<F> {
+    ) -> impl View + use<F, T> {
         let quantas = match self.projetor.ler(|e| e.fotos.clone()) {
             Some(Fotos::Prontas(f)) => format!("Projeção · {} fotos", f.len()),
             Some(Fotos::Revelando(feitas, total)) => {
@@ -118,6 +119,12 @@ impl TelaDaProjecao {
                         .style(ButtonStyle::Secondary)
                         .icon(IconName::ArrowLeft)
                         .on_click(ao_voltar),
+                )
+                .action(
+                    Button::new("Trocar fotos")
+                        .style(ButtonStyle::Secondary)
+                        .icon(IconName::Image)
+                        .on_click(ao_trocar),
                 )
                 .action(
                     Button::new("Gerar vídeo…")
@@ -176,7 +183,7 @@ impl TelaDaProjecao {
                 };
                 return Box::new(
                     VStack::new((
-                        EmptyState::new("Revelando as fotos da sessão…")
+                        EmptyState::new("Revelando as fotos escolhidas…")
                             .description("Cada foto sai com a revelação dela; o bruto não muda."),
                         ProgressBar::new(fracao)
                             .detail(format!("{feitas} de {total}"))

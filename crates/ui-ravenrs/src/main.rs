@@ -11,6 +11,7 @@
 #[cfg(test)]
 mod captura;
 mod dados;
+mod e2e;
 mod projecao;
 mod relato;
 mod tela;
@@ -34,6 +35,15 @@ fn main() -> Result<(), PlatformError> {
     // A prova de vida que o script de preparação pede antes de pôr a Beta ao lado do app.
     if std::env::args().skip(1).any(|a| a == "--versao") {
         println!("{VERSAO}");
+        return Ok(());
+    }
+    // 🧪 O canal de teste do Raven Test Studio: sessão e catálogo de teste, nada da pessoa.
+    let argumentos: Vec<String> = std::env::args().skip(1).collect();
+    if argumentos.iter().any(|a| a == ravenrs_e2e_wire::SERVE_FLAG) {
+        if let Err(erro) = e2e::rodar(&argumentos) {
+            eprintln!("o canal de teste parou: {erro}");
+            std::process::exit(1);
+        }
         return Ok(());
     }
     let erros = RecentErrors::default();
