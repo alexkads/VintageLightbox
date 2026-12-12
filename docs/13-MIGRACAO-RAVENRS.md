@@ -19,7 +19,8 @@ as duas interfaces compilam e rodam lado a lado, e abandonar a Beta custa zero.
 | 1 | Abrir a sessão (detalhe, tira, atendimento), menu da conta, Caixa, Chatbot, Agendamentos | — |
 | 2 | Biblioteca e importação | — |
 | 3 | Revelação | — |
-| 4 | Editor em camadas, impressão, exportação, Projeção vintage (#63) | — |
+| 4 | Editor em camadas, impressão, exportação | — |
+| — | Projeção vintage, função nova só da Beta | #63 |
 | 5 | O RavenRS vira o padrão, só com paridade, um período sem relatos e o ok do dono | — |
 
 As pranchetas ficam no canvas "VintageLightbox · Beta RavenRS (RCB)" do Claude Design, cada uma ao
@@ -102,6 +103,51 @@ repetido em `crates/ui-ravenrs/src/troca.rs`, e o teste cruzado
 - Sem internet, a ocorrência espera em `relatos-beta/fila/` e sobe na próxima abertura da Beta e a
   cada 15 minutos com ela aberta. O `id` é o do arquivo, então reenviar não duplica.
 - O pânico da Beta vira ocorrência `panico` (origem `ravenrs-beta`), e o operador volta ao app de sempre.
+
+## 🎞️ A Projeção vintage (#63)
+
+As fotos do cliente viram o vídeo de um projetor de slides antigo, com a troca do carrossel, o
+clack, a luz da lâmpada e a cor de filme. Usa o motor do EffectCraft embutido (`ravenrs-effects`),
+pela lib `ravenrs-effects-video-cli` do RavenRS, no mesmo processo e no mesmo `rev`. É função
+nova, só da Beta: exceção declarada à decisão 0 da #51. O app de sempre não ganha nada, e a regra 0
+continua valendo.
+
+- **Entrada:** escolha a sessão na lista e clique em "Projeção", ou dê duplo clique na linha.
+- **Fotos:** as da sessão que estão neste computador, sem as marcadas como Reject, na ordem da
+  importação. Cada uma sai **revelada** pelo `ExportPhotoUseCase` (o "Exportar" do app) para
+  `fotos/`. Uma foto já exportada se reaproveita enquanto a revelação não muda. O bruto e os
+  parâmetros nunca mudam.
+- **Modelos de projetor** (`projecao/motor.rs`):
+
+  | Modelo | Cor | Onde projeta | Lente e poeira |
+  |---|---|---|---|
+  | Carrossel quente | quente | parede de reboco | sim |
+  | Desbotado anos 60 | desbotado | tela de projeção | sim |
+  | Prata | preto e branco | escuro | só poeira |
+  | Sala escura 3D | quente | sala em 3D | — |
+
+- **Prévia:** o motor monta a projeção em 16:9, e o `VideoPreview` toca os quadros a 640 px, de
+  meio em meio segundo. A tira reordena por arrasto ou Alt + setas.
+- **Gerar vídeo:** 16:9 (TV), 9:16 (celular) e 1:1 (redes), uma versão por vez, com andamento e
+  "Cancelar". O operador continua trabalhando enquanto gera. Antes de começar, o espaço livre é
+  conferido.
+- **Pasta:** `<catálogo>/Projeção/<título da sessão> (<id curto>)/`. Nela ficam:
+  - `fotos/`;
+  - os vídeos `<título> — projeção <modelo> <formato>.mp4`;
+  - o `.ecproj` de cada vídeo, que abre no EffectCraft.
+
+  Cada vídeo é gravado como `… (gerando).mp4` e só ganha o nome final quando termina. Se a Beta
+  fechar no meio, o arquivo pela metade sai na próxima abertura.
+- **Rust 1.95 só para a Beta:** o motor pede 1.95 (`rust-version` do `crates/ui-ravenrs`). Se o
+  compilador do balcão for mais velho, o `scripts/preparar-beta-ravenrs.*` instala o 1.95 (perfil
+  mínimo) e compila só a Beta com ele. O instalador e a atualização do gpui-kit seguem no 1.92.
+
+O teste que gera os vídeos de verdade (cada modelo, os três formatos, conferidos no próprio MP4)
+é pesado e roda à parte:
+
+```bash
+VLB_MOTOR_DE_VERDADE=1 cargo test --release --manifest-path crates/ui-ravenrs/Cargo.toml projecao::motor
+```
 
 ## Para desenvolver
 

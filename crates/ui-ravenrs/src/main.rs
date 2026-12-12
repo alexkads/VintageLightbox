@@ -11,6 +11,7 @@
 #[cfg(test)]
 mod captura;
 mod dados;
+mod projecao;
 mod relato;
 mod tela;
 mod troca;

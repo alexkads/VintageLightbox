@@ -44,9 +44,22 @@ if [ -n "$ESPERADA" ] && [ "$VERSAO" != "$ESPERADA" ]; then
   exit 4
 fi
 
+# 🎞️ O motor da Projeção (ravenrs-effects, #63) pede o Rust 1.95; o app de sempre segue no
+# piso 1.92. Com um compilador mais velho, a Beta compila com o 1.95, instalado só para ela.
+COMPILADOR=""
+MENOR="$(rustc --version 2>/dev/null | sed -n 's/^rustc 1\.\([0-9]*\).*/\1/p')"
+if [ -n "$MENOR" ] && [ "$MENOR" -lt 95 ]; then
+  echo "▸ o Rust daqui é o 1.$MENOR; a Beta usa o 1.95"
+  if ! rustup toolchain install 1.95.0 --profile minimal; then
+    echo "❌ não foi possível instalar o Rust 1.95 para a Beta" >&2
+    exit 5
+  fi
+  COMPILADOR="+1.95.0"
+fi
+
 echo "▸ compilando a Beta $VERSAO em $ALVO"
 if ! CARGO_TARGET_DIR="$ALVO" CARGO_INCREMENTAL=0 nice -n 10 \
-  cargo build --release --manifest-path "$FONTE/crates/ui-ravenrs/Cargo.toml" --bin vintagelightbox-raven; then
+  cargo $COMPILADOR build --release --manifest-path "$FONTE/crates/ui-ravenrs/Cargo.toml" --bin vintagelightbox-raven; then
   echo "❌ a compilação da Beta falhou" >&2
   exit 5
 fi

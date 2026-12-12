@@ -24,10 +24,20 @@ if ($env:VLB_VERSAO_DO_APP -and $versao -ne $env:VLB_VERSAO_DO_APP) {
     Write-Host "o codigo em $Fonte e da $versao, e o app e da $($env:VLB_VERSAO_DO_APP)"; exit 4
 }
 
+# O motor da Projecao (ravenrs-effects, #63) pede o Rust 1.95; o app de sempre segue no 1.92.
+$argumentos = @("build", "--release", "--manifest-path", $manifesto, "--bin", "vintagelightbox-raven")
+$rustc = (& rustc --version 2>$null)
+if ($rustc -match '^rustc 1\.(\d+)' -and [int]$Matches[1] -lt 95) {
+    Write-Host "o Rust daqui e o 1.$($Matches[1]); a Beta usa o 1.95"
+    & rustup toolchain install 1.95.0 --profile minimal
+    if ($LASTEXITCODE -ne 0) { Write-Host "nao foi possivel instalar o Rust 1.95 para a Beta"; exit 5 }
+    $argumentos = @("+1.95.0") + $argumentos
+}
+
 Write-Host "compilando a Beta $versao em $Alvo"
 $env:CARGO_TARGET_DIR = $Alvo
 $env:CARGO_INCREMENTAL = "0"
-$processo = Start-Process cargo -ArgumentList @("build", "--release", "--manifest-path", $manifesto, "--bin", "vintagelightbox-raven") -NoNewWindow -PassThru
+$processo = Start-Process cargo -ArgumentList $argumentos -NoNewWindow -PassThru
 # O "nice" do Windows: o balcao continua com a CPU quando voltar a ele.
 try { $processo.PriorityClass = "BelowNormal" } catch { }
 $processo.WaitForExit()

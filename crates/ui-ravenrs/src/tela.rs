@@ -32,7 +32,11 @@ use ravenrs::movie::{BugLabels, BugReporter, FlightRecorder, RecentErrors};
 use ravenrs::prelude::*;
 use ravenrs::widgets::grid::{CellAlign, DataGrid, GridColumn, GridData, Value};
 
+use std::collections::BTreeSet;
+
 use crate::dados::{Carga, Lista};
+use crate::projecao::projetor::Projetor;
+use crate::projecao::tela::TelaDaProjecao;
 
 /// Quanto do fim da sessão o relato pode mostrar (o `FLIGHT_SECONDS` do Raven Finanças).
 const SEGUNDOS_DO_FILME: f64 = 240.0;
@@ -136,6 +140,10 @@ pub struct Beta {
     toasts: Toasts,
     gravador: FlightRecorder,
     relator: BugReporter,
+    /// A linha escolhida na lista (a sessão da Projeção).
+    selecao: State<BTreeSet<usize>>,
+    /// A Projeção aberta (#63), no lugar da lista.
+    projecao: State<Option<TelaDaProjecao>>,
 }
 
 impl std::fmt::Debug for Beta {
@@ -182,7 +190,49 @@ impl Beta {
             toasts,
             gravador,
             relator,
+            selecao: State::new(BTreeSet::new()),
+            projecao: State::new(None),
         }
+    }
+
+    /// 🧪 A Beta já com uma Projeção aberta (captura da tela).
+    #[cfg(test)]
+    pub fn com_projecao(self, tela: TelaDaProjecao) -> Self {
+        self.projecao.set(Some(tela));
+        self
+    }
+
+    /// As sessões que a lista mostra agora, na ordem dela.
+    fn visiveis(&self, lista: &Lista) -> Vec<SessaoFotografica> {
+        let agora = chrono::Utc::now().timestamp();
+        let criterio = Criterio {
+            busca: self.busca.get(),
+            situacao: None,
+            periodo: self.hoje.get().map(FaixaDeDatas::no_dia),
+        };
+        sessoes::filtrar(&lista.sessoes, &criterio, agora)
+            .into_iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Abre a Projeção de uma sessão.
+    fn abrir_projecao(
+        compartilhado: &Arc<Compartilhado>,
+        projecao: &State<Option<TelaDaProjecao>>,
+        sessao: &SessaoFotografica,
+    ) {
+        let acordar = {
+            let c = compartilhado.clone();
+            Arc::new(move || c.acordar()) as Arc<dyn Fn() + Send + Sync>
+        };
+        let projetor = Projetor::abrir(
+            &crate::dados::catalogo(),
+            &sessao.id,
+            &sessao.titulo,
+            acordar,
+        );
+        projecao.set(Some(TelaDaProjecao::new(projetor)));
     }
 
     /// O toast da volta que falhou: as duas interfaces nunca fecham juntas.
@@ -249,12 +299,40 @@ impl Beta {
             .footer(pe)
     }
 
-    fn cabecalho(&self) -> impl View + use<> {
+    fn cabecalho(&self, lista: Option<&Lista>) -> AnyView {
+        if let Some(tela) = self.projecao.get() {
+            let projecao = self.projecao.clone();
+            return Box::new(tela.cabecalho(
+                move || {
+                    if let Some(tela) = projecao.get() {
+                        tela.projetor.cancelar();
+                    }
+                    projecao.set(None);
+                },
+                self.barra.clone(),
+            ));
+        }
+        let escolhida = lista.and_then(|l| {
+            let indice = self.selecao.get().into_iter().next()?;
+            self.visiveis(l).into_iter().nth(indice)
+        });
+        let abrir = {
+            let (c, p, s) = (
+                self.compartilhado.clone(),
+                self.projecao.clone(),
+                escolhida.clone(),
+            );
+            move || {
+                if let Some(sessao) = &s {
+                    Self::abrir_projecao(&c, &p, sessao);
+                }
+            }
+        };
         let espaco = self
             .compartilhado
             .espaco()
             .unwrap_or_else(|| "0 bytes nesta máquina".to_owned());
-        HStack::new((
+        let cabecalho = HStack::new((
             SidebarTrigger::new(self.barra.clone()),
             Divider::vertical(),
             PageHeader::new("Sessões fotográficas")
@@ -271,23 +349,34 @@ impl Beta {
                         .style(ButtonStyle::Secondary)
                         .disabled(true),
                 )
+                .action(
+                    Button::new("Projeção")
+                        .icon(IconName::Video)
+                        .disabled(escolhida.is_none())
+                        .on_click(abrir),
+                )
                 .compact(),
         ))
         .spacing(12.0)
         .align(Align::Center)
         .height(56.0)
-        .padding((0.0, 16.0))
+        .padding((0.0, 16.0));
+        Box::new(cabecalho)
     }
 
     fn barra_de_rodape(&self) -> impl View + use<> {
         let relator = self.relator.clone();
+        let centro = self
+            .projecao
+            .get()
+            .map_or_else(|| "Interface RavenRS · Beta".to_owned(), |t| t.no_rodape());
         StatusBar::new()
             .left((
                 StatusBar::action(format!("VintageLightbox · versão {}", crate::VERSAO))
                     .icon(IconName::Sparkles),
                 StatusBar::text("Nada na fila de envio"),
             ))
-            .center((StatusBar::text("Interface RavenRS · Beta"),))
+            .center((StatusBar::text(centro),))
             .center_tone(Tone::Neutral)
             .right((StatusBar::action("Relatar problema")
                 .icon(IconName::CircleAlert)
@@ -407,8 +496,20 @@ impl Beta {
         ))
         .style(TextStyle::Callout)
         .foreground(Semantic::InkMuted);
+        let abrir = {
+            let (c, p) = (self.compartilhado.clone(), self.projecao.clone());
+            let sessoes: Vec<SessaoFotografica> = visiveis.iter().map(|s| (*s).clone()).collect();
+            move |indice: usize| {
+                if let Some(sessao) = sessoes.get(indice) {
+                    Self::abrir_projecao(&c, &p, sessao);
+                }
+            }
+        };
+        let tabela = grade(&visiveis, agora)
+            .selection(self.selecao.binding())
+            .on_row_activate(abrir);
         Box::new(
-            VStack::new((barra, cartoes, recorte, grade(&visiveis, agora), rodape))
+            VStack::new((barra, cartoes, recorte, tabela, rodape))
                 .spacing(16.0)
                 .padding(24.0)
                 .align(Align::Stretch)
@@ -417,6 +518,10 @@ impl Beta {
     }
 
     fn conteudo(&self, carga: &Carga) -> AnyView {
+        if let Some(tela) = self.projecao.get() {
+            tela.avisos(&self.toasts);
+            return tela.corpo();
+        }
         match carga {
             Carga::Lendo => self.mensagem("Lendo as sessões…", String::new()),
             Carga::SemSessao => self.sem_sessao(),
@@ -482,7 +587,7 @@ pub fn data_hora_br(iso: &str) -> String {
 }
 
 /// A tabela: `DataGrid` / Empty, bare.
-fn grade(visiveis: &[&SessaoFotografica], agora: i64) -> impl View + use<> {
+fn grade(visiveis: &[&SessaoFotografica], agora: i64) -> DataGrid {
     let colunas = COLUNAS.iter().map(|(titulo, largura, direita)| {
         let coluna = GridColumn::text(*titulo).width(*largura);
         if *direita {
@@ -507,8 +612,12 @@ impl Component for Beta {
             Carga::Pronta(lista) => lista.conta.clone(),
             _ => None,
         };
+        let lista = match &carga {
+            Carga::Pronta(lista) => Some(lista.as_ref()),
+            _ => None,
+        };
         let principal = VStack::new((
-            self.cabecalho(),
+            self.cabecalho(lista),
             Divider::horizontal(),
             self.conteudo(&carga),
         ))
