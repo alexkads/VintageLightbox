@@ -604,17 +604,37 @@ pub const NA_BARRA: &str = "Testar Beta";
 /// qualquer momento"*): não depende da chave do `main` nem de rede. A chave só decide o popup
 /// de anúncio.
 pub fn botao_da_barra(barra_aberta: bool, cx: &App) -> Option<AnyElement> {
+    if !barra_aberta {
+        // Recolhida: um quadrado de 32 px com o ícone, como o retrato da conta logo abaixo.
+        let tema = gpui_kit::component::ActiveTheme::theme(cx);
+        let (acento, apagado) = (tema.sidebar_accent, tema.sidebar_foreground.opacity(0.8));
+        let quadrado = gpui_kit::component::h_flex()
+            .id("beta-ravenrs-barra")
+            .size(px(32.))
+            .justify_center()
+            .items_center()
+            .rounded(crate::tema::canto(8.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(acento))
+            .child(
+                gpui_kit::component::Icon::new(crate::recursos::Icone::WandSparkles)
+                    .size(px(16.))
+                    .text_color(apagado),
+            )
+            .tooltip(|window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(NA_BARRA).build(window, cx)
+            })
+            .on_click(|_, _, cx| pedir(cx));
+        return Some(div().pb(px(8.)).child(quadrado).into_any_element());
+    }
     let botao = estilo::botao_contorno("beta-ravenrs-barra", cx)
         .icon(gpui_kit::component::Icon::new(
             crate::recursos::Icone::WandSparkles,
         ))
         .tooltip("Abrir a interface nova (Beta). Você volta quando quiser.")
+        .w_full()
+        .child(NA_BARRA)
         .on_click(|_, _, cx| pedir(cx));
-    let botao = if barra_aberta {
-        botao.w_full().child(NA_BARRA)
-    } else {
-        botao
-    };
     Some(div().w_full().pb(px(8.)).child(botao).into_any_element())
 }
 
