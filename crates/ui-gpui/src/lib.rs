@@ -15,6 +15,8 @@ pub mod backup;
 pub mod balcao;
 /// O ícone na bandeja do sistema, com os envios à vista.
 pub mod bandeja;
+/// 🧪 A Beta RavenRS vista daqui: o popup, o item e a ida (#51).
+pub mod beta_ravenrs;
 pub mod biblioteca;
 /// O caixa do balcão numa tela inteira, como a rota `/dashboard/caixa`.
 pub mod caixa;

@@ -1,0 +1,184 @@
+//! 📸 A Beta desenhada na textura da GPU e gravada em PNG, sem janela — o
+//! mesmo caminho dos testes visuais do RavenRS (`crates/ravenrs/tests/suite/visual.rs`).
+//! É a captura que vai lado a lado com a prancheta.
+//!
+//!   VLB_CAPTURAS=<pasta> cargo test --manifest-path crates/ui-ravenrs/Cargo.toml capturas
+//!
+//! Sem `VLB_CAPTURAS` (ou sem GPU) o teste só confere que a tela se monta.
+
+use std::sync::Arc;
+
+use biblioteca_core::local::LocalDaSessao;
+use biblioteca_core::sessoes::{ContagemDeFotos, PagoNoCaixa, SessaoFotografica, Totais};
+use ravenrs::movie::RecentErrors;
+use ravenrs::prelude::*;
+use ravenrs::render::{GpuContext, Renderer, wgpu};
+
+use crate::dados::{Carga, Conta, Lista};
+use crate::tela::{Beta, Compartilhado, dia_de_hoje};
+
+const FORMATO: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const TAMANHO: Size = Size {
+    width: 1440.0,
+    height: 900.0,
+};
+
+fn gpu() -> Option<GpuContext> {
+    let instancia =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    pollster::block_on(GpuContext::new(&instancia, None)).ok()
+}
+
+fn desenhar(gpu: &GpuContext, vista: impl View + 'static) -> image::RgbaImage {
+    let mut ui = Ui::new(vista, Theme::default());
+    ui.set_viewport(TAMANHO, 1.0);
+    ui.update();
+    ui.update();
+    let (w, h) = (TAMANHO.width as u32, TAMANHO.height as u32);
+    let textura = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("captura"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMATO,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let alvo = textura.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut pintor = Renderer::new(&gpu.device, &gpu.queue, FORMATO);
+    pintor.render(ui.scene(), &alvo, (w, h), 1.0);
+    let linha =
+        (w * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("leitura"),
+        size: u64::from(linha * h),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut codificador = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    codificador.copy_texture_to_buffer(
+        textura.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(linha),
+                rows_per_image: Some(h),
+            },
+        },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+    );
+    gpu.queue.submit(Some(codificador.finish()));
+    let fatia = buffer.slice(..);
+    fatia.map_async(wgpu::MapMode::Read, |r| r.expect("leitura"));
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("poll");
+    let dados = fatia.get_mapped_range().expect("mapa da leitura");
+    let mut imagem = image::RgbaImage::new(w, h);
+    for y in 0..h {
+        let inicio = (y * linha) as usize;
+        let fim = inicio + (w * 4) as usize;
+        for (x, px) in dados[inicio..fim].as_chunks::<4>().0.iter().enumerate() {
+            imagem.put_pixel(x as u32, y, image::Rgba([px[0], px[1], px[2], px[3]]));
+        }
+    }
+    imagem
+}
+
+fn sessao(id: &str, titulo: &str, levadas: u32, caixa: Option<PagoNoCaixa>) -> SessaoFotografica {
+    SessaoFotografica {
+        id: id.into(),
+        titulo: titulo.into(),
+        email: Some(format!("{id}@exemplo.com")),
+        whatsapp: None,
+        criada_em_iso: format!("{}T13:00:00Z", dia_de_hoje()),
+        expira_em: None,
+        user_id: None,
+        fotos: ContagemDeFotos {
+            levadas_no_balcao: levadas,
+            disponiveis: 10,
+            compradas: 1,
+            apagadas: 0,
+        },
+        totais: Some(Totais {
+            balcao: i64::from(levadas) * 3000,
+            pos_venda: 4000,
+        }),
+        caixa,
+        fotolivro: None,
+        sem_estudio: false,
+        local: LocalDaSessao::Estudio,
+    }
+}
+
+fn beta(carga: Carga) -> Beta {
+    let compartilhado = Arc::new(Compartilhado::default());
+    compartilhado.entregar(carga);
+    compartilhado.entregar_espaco("1,20 GB nesta máquina".into());
+    Beta::new(compartilhado, RecentErrors::default(), |_| String::new())
+}
+
+#[test]
+fn capturas() {
+    let pago = PagoNoCaixa {
+        vendas: 1,
+        bruto_centavos: 9000,
+        estornado_centavos: 0,
+        liquido_centavos: 9000,
+        ..PagoNoCaixa::default()
+    };
+    let conta = Conta {
+        nome: Some("Balcão de teste".into()),
+        email: "balcao@exemplo.com".into(),
+        acesso: None,
+    };
+    let cheia = Carga::Pronta(Box::new(Lista {
+        sessoes: vec![
+            sessao("a", "Ensaio teste A", 3, Some(pago)),
+            sessao("b", "Ensaio teste B", 2, Some(PagoNoCaixa::default())),
+            sessao("c", "Ensaio teste C", 0, None),
+        ],
+        conta: Some(conta.clone()),
+        estudio: None,
+    }));
+    let vazia = Carga::Pronta(Box::new(Lista {
+        sessoes: Vec::new(),
+        conta: Some(conta),
+        estudio: None,
+    }));
+    let telas = [
+        ("beta-sessoes", cheia),
+        ("beta-sessoes-vazia", vazia),
+        ("beta-sem-sessao", Carga::SemSessao),
+    ];
+    let pasta = std::env::var_os("VLB_CAPTURAS").map(std::path::PathBuf::from);
+    let gpu = pasta.as_ref().and_then(|_| gpu());
+    for (nome, carga) in telas {
+        let tela = beta(carga);
+        match (&pasta, &gpu) {
+            (Some(pasta), Some(gpu)) => {
+                let imagem = desenhar(gpu, tela);
+                imagem
+                    .save(pasta.join(format!("{nome}.png")))
+                    .expect("gravar o PNG");
+            }
+            _ => {
+                let mut ui = Ui::new(tela, Theme::default());
+                ui.set_viewport(TAMANHO, 1.0);
+                ui.update();
+            }
+        }
+    }
+}

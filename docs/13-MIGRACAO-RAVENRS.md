@@ -1,0 +1,130 @@
+# 13 — A migração para o RavenRS (Beta)
+
+> *"Eu quero deixar a UI do VintageLightBox com gpkit e RavenRS, na abertura do sistema ele informa
+> que estamos num processo de migração para RavenRS em estágio Beta teste e que podem testar quando
+> quiser"* · *"O usuário tem que conseguir voltar para a UI com GPKIT a hora que ele quiser"* — dono,
+> 25/11/2026 (alexkads/VintageLightbox#51).
+
+O app de sempre (`crates/ui-gpui`, gpui-kit) é a casa. A Beta (`crates/ui-ravenrs`, RavenRS) é uma
+visita: o operador a abre quando quer e volta quando quer. É **o mesmo sistema com outra biblioteca de
+componentes**: as mesmas telas, nomes, textos, ações e fluxos. Só a peça muda, para o componente do
+RCB (RavenComponentBook). Segue o roteiro da migração anterior (`docs/historico/10-MIGRACAO-GPUI.md`):
+as duas interfaces compilam e rodam lado a lado, e abandonar a Beta custa zero.
+
+## As fases
+
+| Fase | O que entra | Issue |
+|---|---|---|
+| 0 | Popup, casca da Beta, Sessões (só leitura), relato de problema, ida e volta | #51 |
+| 1 | Abrir a sessão (detalhe, tira, atendimento), menu da conta, Caixa, Chatbot, Agendamentos | — |
+| 2 | Biblioteca e importação | — |
+| 3 | Revelação | — |
+| 4 | Editor em camadas, impressão, exportação, Projeção vintage (#63) | — |
+| 5 | O RavenRS vira o padrão, só com paridade, um período sem relatos e o ok do dono | — |
+
+As pranchetas ficam no canvas "VintageLightbox · Beta RavenRS (RCB)" do Claude Design, cada uma ao
+lado da captura do app de hoje.
+
+## As regras (garantias da #51)
+
+- **Regra 0: o RavenRS se adapta ao que existe.** Nenhuma linha muda na API nem nas camadas internas
+  (`domain`, `use-cases`, `adapters`, `infrastructure`, `controle-local`, `biblioteca-core`) por causa
+  da Beta. No `ui-gpui` entram só o `src/beta_ravenrs.rs` e as linhas que o chamam (`lib.rs`, a raiz
+  e as Configurações).
+- **O que falta ao RavenRS é feito no RavenRS**, com issue, PR e cartão no RCB. Depois do merge, a
+  Beta sobe o `rev` fixado no `crates/ui-ravenrs/Cargo.toml`. Nada de componente montado nem de cópia
+  de código do RavenRS no `ui-ravenrs`.
+- **RCB sem adaptação.** No `ui-ravenrs` não há cor, medida, raio, fonte nem estilo próprio: só os
+  componentes do RavenRS com os ajustes que o cartão lista. A tabela peça → componente fica no topo de
+  `crates/ui-ravenrs/src/tela.rs`.
+- **Workspace à parte.** O `crates/ui-ravenrs` está no `exclude` da raiz, com `Cargo.lock` e `target`
+  próprios: o RavenRS nunca mexe nas versões que o `ui-gpui` resolve.
+- **A atualização do app de sempre não compila a Beta.** O instalador e a atualização seguem com
+  `-p ui-gpui --bin ui-gpui`. O `make producao`, o e2e do ciclo e a bateria noturna não a compilam:
+  uma Beta quebrada nunca segura uma correção do gpui-kit.
+- **Fase 0 só lê.** As fases seguintes gravam pelos mesmos casos de uso e rotas que o `ui-gpui` já usa.
+
+## Como funciona
+
+### O popup e o item (`crates/ui-gpui/src/beta_ravenrs.rs`)
+
+- Aparece **uma vez**, depois das novidades e antes de qualquer trabalho. Fechado por qualquer botão,
+  grava `interface.json` (ao lado do catálogo, `{"popup_visto": 1}`) e não volta. Para anunciar uma
+  etapa nova, suba `VERSAO_DO_POPUP`.
+- "Agora não" é a saída do `Esc`, e o `Enter` não tem botão: uma tecla apertada sem querer nunca tira
+  o operador do gpui-kit.
+- Depois, a Beta fica no item **"Testar a interface RavenRS (Beta)"** das Configurações.
+- **A chave do dono** é o [`docs/beta-ravenrs.json`](beta-ravenrs.json) do `main`
+  (`{"ativa": true}`), lido em segundo plano. Com `ativa: false`, sem o arquivo ou sem rede, nem
+  popup nem item. Desligar a Beta não pede versão nova. Em desenvolvimento, `VLB_BETA_RAVENRS=1`
+  liga sem ler o `main`.
+
+### A ida
+
+- **"Testar agora"** confirma com um texto fixo, abre o `vintagelightbox-raven` que está ao lado do
+  executável (passando `VLB_APP_DE_SEMPRE` com o caminho do app) e sai de verdade
+  (`segundo_plano::sair_agora`), sem ir para a bandeja, para soltar a trava do catálogo.
+- **Beta não preparada** (primeira vez, ou de outra versão depois de uma atualização): o toast diz
+  "Preparando a versão Beta…", e o `scripts/preparar-beta-ravenrs.sh` (`.ps1` no Windows), embutido
+  no app, roda **só com o balcão parado** (10 min sem tecla nem clique, regra da 0.1.173). Se o
+  operador volta a trabalhar, a compilação para e recomeça na próxima parada. Pronta, um toast avisa.
+- O script compila do código que o instalador já baixou (`~/.vintagelightbox/fonte-gpui`, o mesmo
+  commit do app instalado), com `nice`, num `~/.vintagelightbox/target-beta` próprio. Com menos de
+  10 GB livres ele não compila. Ele confere o `--versao` do binário novo antes de pô-lo ao lado do app.
+
+### A volta, a qualquer hora e sem pergunta
+
+- **"Voltar ao VintageLightbox"** no pé da barra (e na tela "sem sessão"), **fechar a janela** ou
+  **a Beta cair**: ela abre o app de sempre com `--reabertura` e sai. O app espera a trava, como na
+  reabertura depois de atualizar.
+- **O atalho do app com a Beta aberta**: o app de sempre acha a trava presa, escreve em
+  `vintagelightbox.acordar` e sai, como hoje. A Beta vê o carimbo, abre o app de sempre e sai.
+- Se o app de sempre não abrir, a Beta fica aberta e diz por quê: as duas nunca fecham juntas.
+- Toda abertura do VintageLightbox (atalho, bandeja, atualização) abre o gpui-kit.
+
+### Uma interface por vez
+
+As duas interfaces usam o mesmo arquivo de trava (`vintagelightbox.trava`, `File::try_lock`) e o mesmo
+`vintagelightbox.acordar` do `crates/ui-gpui/src/copia_unica.rs`, que não muda. O protocolo está
+repetido em `crates/ui-ravenrs/src/troca.rs`, e o teste cruzado
+`troca::testes::o_app_de_sempre_ve_a_trava_da_beta` roda o binário de verdade do app
+(`VLB_UI_GPUI=<binário>`).
+
+### O relato de problema
+
+- O botão **"Relatar problema"** do rodapé abre o `BugReporter` do RavenRS em português, com o filme
+  dos últimos 4 minutos (`FlightRecorder`) e os últimos erros (`RecentErrors`).
+- O relato inteiro fica em `relatos-beta/<id>.ravenbug`, ao lado do catálogo, por 30 dias. Ele se
+  abre no `raven-movie-editor`.
+- O texto vai pela rota que já existe, `POST /app-desktop/ocorrencias`, com `tipo: erro` e
+  `origem: ravenrs-beta/relato/<algo-errado|confuso|sugestao>`. No painel de ocorrências do site,
+  filtre pela origem `ravenrs-beta`.
+- Sem internet, a ocorrência espera em `relatos-beta/fila/` e sobe na próxima abertura da Beta e a
+  cada 15 minutos com ela aberta. O `id` é o do arquivo, então reenviar não duplica.
+- O pânico da Beta vira ocorrência `panico` (origem `ravenrs-beta`), e o operador volta ao app de sempre.
+
+## Para desenvolver
+
+```bash
+# compilar e testar a Beta (workspace à parte)
+cargo build --manifest-path crates/ui-ravenrs/Cargo.toml
+cargo test  --manifest-path crates/ui-ravenrs/Cargo.toml
+cargo clippy --manifest-path crates/ui-ravenrs/Cargo.toml --all-targets -- -D warnings
+
+# as telas da Beta em PNG, pela textura da GPU (para o lado a lado com a prancheta)
+VLB_CAPTURAS=/tmp/capturas cargo test --manifest-path crates/ui-ravenrs/Cargo.toml capturas
+
+# abrir a Beta sem o chaveiro do sistema: catálogo próprio e sessão em arquivo (só em debug)
+VLB_CATALOG=/tmp/catalogo VLB_SESSAO_ARQUIVO=/tmp/sessao.json VLB_POS_VENDA_URL=http://127.0.0.1:8080 \
+  crates/ui-ravenrs/target/debug/vintagelightbox-raven
+```
+
+⚠️ Sem `VLB_SESSAO_ARQUIVO`, a Beta lê a sessão do chaveiro, e no macOS um binário novo lendo o item
+de outro programa abre o diálogo de permissão do chaveiro.
+
+## Como voltar atrás
+
+- **Desligar para todos, sem versão:** `{"ativa": false}` no `docs/beta-ravenrs.json` do `main`.
+- **Tirar a Beta do código:** apagar `crates/ui-ravenrs`, `crates/ui-gpui/src/beta_ravenrs.rs`, os
+  scripts `preparar-beta-ravenrs.*`, a chave e as linhas que chamam o módulo. Nada mais depende dela.
+- **Num balcão:** apagar `~/.vintagelightbox/target-beta` e o `vintagelightbox-raven` ao lado do app.

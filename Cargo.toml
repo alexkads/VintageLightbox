@@ -25,7 +25,9 @@ members = [
 ]
 # O crate vendorizado é dependência, não membro: sem isto os testes, benches e
 # lints dele entrariam no workspace.
-exclude = ["vendor/gpui-pre-linux", "vendor/gpui-pre", "vendor/gpui-pre-wgpu", "vendor/gpui-pre-windows"]
+# 🧪 A Beta RavenRS (#51) é um workspace à parte, com Cargo.lock e target próprios:
+# o RavenRS nunca mexe nas versões que o ui-gpui resolve.
+exclude = ["vendor/gpui-pre-linux", "vendor/gpui-pre", "vendor/gpui-pre-wgpu", "vendor/gpui-pre-windows", "crates/ui-ravenrs"]
 
 # 🖥️ O Wayland do GPUI ignorava o `display_id` de uma janela comum, e a Tela do
 # cliente nascia no monitor que o GNOME quisesse (2026-10-03). O patch é de
