@@ -1,0 +1,53 @@
+# 🧪 A interface RavenRS em Beta (alexkads/VintageLightbox#51).
+#
+# 🪨 **Workspace à parte, de propósito** (garantia 4 da #51): o RavenRS e as
+# dependências dele (wgpu, winit, taffy…) nunca mexem nas versões que o
+# `ui-gpui` resolve. Este crate tem `Cargo.lock` e `target` próprios, fica no
+# `exclude` do `Cargo.toml` da raiz e só aponta, por caminho, para as camadas
+# do app — sem mudar nenhuma delas.
+#
+#   cargo build --release --manifest-path crates/ui-ravenrs/Cargo.toml
+#
+# O balcão não compila isto na atualização do app de sempre: quem compila é o
+# `scripts/preparar-beta-ravenrs.sh` (ou `.ps1`), no primeiro "Testar agora".
+[package]
+name = "ui-ravenrs"
+description = "VintageLightbox: a interface RavenRS em Beta, ao lado do ui-gpui"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+publish = false
+default-run = "vintagelightbox-raven"
+
+[[bin]]
+name = "vintagelightbox-raven"
+path = "src/main.rs"
+
+[dependencies]
+# 🔒 Fixado por `rev`, como no e-commerce: o balcão não tem o RavenRS ao lado.
+# Lacuna do RavenRS se resolve no RavenRS (issue + PR), e aqui só sobe o `rev`.
+ravenrs = { git = "https://github.com/alexkads/RavenRS", rev = "ab2e58bc5c6ebe829fea41f67242ccde92f3486d" }
+# As camadas do app, como estão (regra 0 da #51: nenhuma linha muda por causa da Beta).
+domain = { path = "../domain" }
+infrastructure = { path = "../infrastructure" }
+biblioteca-core = { path = "../biblioteca-core" }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
+# A captura da textura da GPU em PNG (`src/captura.rs`), como os testes visuais do RavenRS.
+image = { version = "0.25", default-features = false, features = ["png"] }
+pollster = "0.4"
+
+[profile.release]
+# O app de sempre compila com o perfil padrão do release; a Beta também.
+debug = false
+
+[workspace]

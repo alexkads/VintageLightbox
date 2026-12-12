@@ -328,6 +328,23 @@ e `--bin medir-abertura`.
 etapas de CPU e GPU (timestamp query), máquina e drivers, sessões no banco e comparação entre
 sistemas. Como medir, o que cada número é e o que não dá para medir: [`docs/DESEMPENHO.md`](docs/DESEMPENHO.md).
 
+## 🧪 A Beta RavenRS (`crates/ui-ravenrs`, desde a #51)
+
+Uma segunda interface, em RavenRS, ao lado do `ui-gpui`: o operador a abre pelo popup da abertura
+ou pelas Configurações, e volta quando quiser. O roteiro, as regras e como voltar atrás estão em
+[`docs/13-MIGRACAO-RAVENRS.md`](docs/13-MIGRACAO-RAVENRS.md). O essencial:
+
+- **Workspace à parte** (`exclude` da raiz, `Cargo.lock` e `target` próprios), com o RavenRS por `rev`.
+  Compile e teste com `--manifest-path crates/ui-ravenrs/Cargo.toml`; o `make testar` não a inclui.
+- **Regra 0:** nada muda na API nem nas camadas internas por causa da Beta, e no `ui-gpui` só o
+  `src/beta_ravenrs.rs` e as linhas que o chamam. O que falta ao RavenRS é feito no RavenRS (issue,
+  PR e cartão no RCB), e a Beta sobe o `rev`.
+- **RCB sem adaptação:** nenhuma cor, medida ou componente próprio no `ui-ravenrs`.
+- **O lançamento do gpui-kit não depende dela:** o instalador, a atualização e o `make producao`
+  seguem só com o `ui-gpui`. A Beta compila no balcão sob demanda (`scripts/preparar-beta-ravenrs.*`),
+  com o balcão parado.
+- **A chave do dono** é o `docs/beta-ravenrs.json` do `main`: `{"ativa": false}` esconde tudo, sem versão.
+
 ## 🎙️ Avisos falados: vozes gravadas (skill `vozes-gravadas`)
 
 Todo aviso que fala usa uma **frase gravada uma vez** com o Kokoro 82M (voz `pm_santa`), comprimida em

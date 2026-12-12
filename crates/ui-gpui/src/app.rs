@@ -899,6 +899,8 @@ pub struct Aplicativo {
     /// As Configurações, no mesmo formato do modal de importação: elas são um
     /// lugar onde se entra e de onde se sai, e não uma quarta tela.
     configuracoes: Entity<Configuracoes>,
+    /// 🧪 A Beta RavenRS (#51): o popup da abertura e a ida (`beta_ravenrs`).
+    beta_ravenrs: Entity<crate::beta_ravenrs::BetaRavenrs>,
     configurando: bool,
     /// O aviso de sair com envio no ar, onde o sistema não tem bandeja
     /// (`app/segundo_plano.rs`).
@@ -1646,6 +1648,7 @@ impl Aplicativo {
             parametros_das_locais: std::collections::HashMap::new(),
             _sessao_escolhida: sessao_escolhida,
             configuracoes,
+            beta_ravenrs: crate::beta_ravenrs::BetaRavenrs::nova(cx.entity().downgrade(), cx),
             configurando: false,
             saida: None,
             escolha_de_monitor: Modal::default(),
@@ -7728,6 +7731,12 @@ impl Render for Aplicativo {
             .children(self.menu_da_conta(window))
             // As novidades da versão: por cima de tudo, só quando pedidas.
             .children(self.novidades_da_versao(window, cx))
+            // 🧪 A Beta RavenRS (#51): o popup só depois das novidades.
+            .child(crate::beta_ravenrs::desenhar(
+                &self.beta_ravenrs,
+                !self.atualizacao.novidades_abertas,
+                cx,
+            ))
             // 📏 A barra do pé: por cima da tela e dos modais, sem pegar clique
             // (não tem `on_mouse_*`, e três pixels não tapam nada).
             .children(self.barra_do_pe(cx))

@@ -424,6 +424,7 @@ impl Render for Configuracoes {
             .size_full()
             .child(div().flex().child(abas))
             .child(miolo)
+            .children(crate::beta_ravenrs::item_das_configuracoes(cx))
     }
 }
 
