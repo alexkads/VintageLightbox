@@ -579,6 +579,44 @@ fn decidir_o_popup(beta: &Entity<BetaRavenrs>, pode_mostrar: bool, cx: &mut App)
     }
 }
 
+/// A chave do dono está ligada? É o que decide se o botão da barra lateral aparece (#66).
+pub fn ligada(cx: &App) -> bool {
+    cx.try_global::<BetaGlobal>()
+        .and_then(|g| g.0.upgrade())
+        .is_some_and(|beta| beta.read(cx).ativa())
+}
+
+/// O botão da barra lateral (#66): a mesma ida das Configurações, com a confirmação de sempre. Com a
+/// Beta ainda não preparada, ela se prepara com o balcão parado.
+pub fn pedir(cx: &mut App) {
+    if let Some(beta) = cx.try_global::<BetaGlobal>().map(|g| g.0.clone()) {
+        let _ = beta.update(cx, |beta, cx| beta.testar_agora(cx));
+    }
+}
+
+/// O texto do botão da barra lateral: o espelho do "Voltar ao VintageLightbox" da Beta.
+pub const NA_BARRA: &str = "Testar nova interface";
+
+/// O botão do pé da barra lateral (#66), logo acima da conta, no mesmo lugar em que a Beta tem
+/// o "Voltar ao VintageLightbox". Com a barra recolhida, só o ícone. Sem a chave ligada, nada.
+pub fn botao_da_barra(barra_aberta: bool, cx: &App) -> Option<AnyElement> {
+    if !ligada(cx) {
+        return None;
+    }
+    let botao = estilo::botao_contorno("beta-ravenrs-barra", cx)
+        .icon(gpui_kit::component::Icon::new(
+            crate::recursos::Icone::WandSparkles,
+        ))
+        .tooltip("Abrir a interface nova (Beta). Você volta quando quiser.")
+        .on_click(|_, _, cx| pedir(cx));
+    let botao = if barra_aberta {
+        botao.w_full().child(NA_BARRA)
+    } else {
+        botao
+    };
+    Some(div().w_full().pb(px(8.)).child(botao).into_any_element())
+}
+
 /// O item das Configurações: só com a chave do dono ligada.
 pub fn item_das_configuracoes(cx: &App) -> Option<AnyElement> {
     let beta = cx.try_global::<BetaGlobal>()?.0.clone();
@@ -690,6 +728,21 @@ mod testes {
         std::fs::write(&lembranca, r#"{"ver_todos":true}"#).unwrap();
         abrir(&beta, cx);
         assert!(beta.read_with(cx, |b, _| b.popup_aberto()));
+    }
+
+    /// 🔘 O botão da barra lateral (#66): com a chave ligada, `pedir` abre a confirmação a qualquer
+    /// hora, mesmo depois de o popup ter sido fechado; com ela desligada, nem aparece.
+    #[gpui_kit::test]
+    fn a_barra_chama_a_beta_quando_quiser(cx: &mut TestAppContext) {
+        let (beta, _pasta) = montar(cx, true, true);
+        abrir(&beta, cx);
+        beta.update(cx, |b, cx| b.agora_nao(cx));
+        assert!(cx.update(|cx| ligada(cx)));
+        cx.update(|cx| pedir(cx));
+        assert!(beta.read_with(cx, |b, _| b.confirmando()));
+        let (desligada, _outra) = montar(cx, false, true);
+        assert!(!cx.update(|cx| ligada(cx)));
+        drop(desligada);
     }
 
     /// A chave desligada esconde o popup e o item das Configurações.

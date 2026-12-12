@@ -710,7 +710,12 @@ impl Aplicativo {
             .collapsed(!aberto)
             .w(px(LARGURA_ABERTO))
             .header(self.marca(cx))
-            .footer(self.botao_da_conta(cx))
+            .footer(
+                v_flex()
+                    .w_full()
+                    .children(crate::beta_ravenrs::botao_da_barra(aberto, cx))
+                    .child(self.botao_da_conta(cx)),
+            )
             .child(SidebarGroup::new("Operação").children(itens))
     }
 

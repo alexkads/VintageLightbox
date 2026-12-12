@@ -373,7 +373,7 @@ impl Projetor {
         self.mudar(acordar, |s| {
             s.fotos = match resultado {
                 Ok(prontas) if prontas.is_empty() => Fotos::Falhou(
-                    "Esta sessão não tem fotos neste computador. A Projeção usa as fotos importadas aqui."
+                    "Esta sessão não tem fotos neste computador. Por enquanto a Projeção usa as fotos importadas neste balcão (no VintageLightbox de sempre)."
                         .into(),
                 ),
                 Ok(prontas) => Fotos::Prontas(prontas),

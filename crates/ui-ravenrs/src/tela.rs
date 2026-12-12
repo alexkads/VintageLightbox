@@ -202,20 +202,6 @@ impl Beta {
         self
     }
 
-    /// As sessões que a lista mostra agora, na ordem dela.
-    fn visiveis(&self, lista: &Lista) -> Vec<SessaoFotografica> {
-        let agora = chrono::Utc::now().timestamp();
-        let criterio = Criterio {
-            busca: self.busca.get(),
-            situacao: None,
-            periodo: self.hoje.get().map(FaixaDeDatas::no_dia),
-        };
-        sessoes::filtrar(&lista.sessoes, &criterio, agora)
-            .into_iter()
-            .cloned()
-            .collect()
-    }
-
     /// Abre a Projeção de uma sessão.
     fn abrir_projecao(
         compartilhado: &Arc<Compartilhado>,
@@ -312,19 +298,37 @@ impl Beta {
                 self.barra.clone(),
             ));
         }
-        let escolhida = lista.and_then(|l| {
-            let indice = self.selecao.get().into_iter().next()?;
-            self.visiveis(l).into_iter().nth(indice)
-        });
+        // A sessão é lida na hora do clique, não na hora do desenho: a linha marcada por último
+        // é a que vale. Sem linha marcada, o clique diz o que fazer em vez de não fazer nada.
         let abrir = {
-            let (c, p, s) = (
+            let (c, p, selecao, toasts) = (
                 self.compartilhado.clone(),
                 self.projecao.clone(),
-                escolhida.clone(),
+                self.selecao.clone(),
+                self.toasts.clone(),
             );
+            let (busca, hoje) = (self.busca.clone(), self.hoje.clone());
+            let sessoes = lista.map(|l| l.sessoes.clone()).unwrap_or_default();
             move || {
-                if let Some(sessao) = &s {
-                    Self::abrir_projecao(&c, &p, sessao);
+                let agora = chrono::Utc::now().timestamp();
+                let criterio = Criterio {
+                    busca: busca.get(),
+                    situacao: None,
+                    periodo: hoje.get().map(FaixaDeDatas::no_dia),
+                };
+                let visiveis = sessoes::filtrar(&sessoes, &criterio, agora);
+                let escolhida = selecao
+                    .get()
+                    .into_iter()
+                    .next()
+                    .and_then(|i| visiveis.get(i).copied());
+                match escolhida {
+                    Some(sessao) => Self::abrir_projecao(&c, &p, sessao),
+                    None => toasts.show(
+                        "Escolha uma sessão",
+                        "Clique numa linha da lista e depois em Projeção, ou dê duplo clique na linha.",
+                        Tone::Neutral,
+                    ),
                 }
             }
         };
@@ -352,7 +356,6 @@ impl Beta {
                 .action(
                     Button::new("Projeção")
                         .icon(IconName::Video)
-                        .disabled(escolhida.is_none())
                         .on_click(abrir),
                 )
                 .compact(),
