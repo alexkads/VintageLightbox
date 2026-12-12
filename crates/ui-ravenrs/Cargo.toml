@@ -15,7 +15,8 @@ name = "ui-ravenrs"
 description = "VintageLightbox: a interface RavenRS em Beta, ao lado do ui-gpui"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.92"
+# O motor de vídeo (ravenrs-effects) pede 1.95; o app de sempre segue no piso 1.92 (#63).
+rust-version = "1.95"
 license = "MIT"
 publish = false
 default-run = "vintagelightbox-raven"
@@ -32,6 +33,10 @@ ravenrs = { git = "https://github.com/alexkads/RavenRS", rev = "ab2e58bc5c6ebe82
 domain = { path = "../domain" }
 infrastructure = { path = "../infrastructure" }
 biblioteca-core = { path = "../biblioteca-core" }
+use-cases = { path = "../use-cases" }
+# 🎞️ A Projeção vintage (#63): o motor do EffectCraft embutido (ravenrs-effects), pela lib do
+# CLI, no mesmo processo e no mesmo `rev` do RavenRS acima.
+ravenrs-effects-video-cli = { git = "https://github.com/alexkads/RavenRS", rev = "ab2e58bc5c6ebe829fea41f67242ccde92f3486d" }
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -39,11 +44,11 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 uuid = { version = "1", features = ["v4"] }
+# As fotos reveladas da Projeção: miniaturas da tira e os quadros da prévia (PNG do motor).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 [dev-dependencies]
 tempfile = "3"
-# A captura da textura da GPU em PNG (`src/captura.rs`), como os testes visuais do RavenRS.
-image = { version = "0.25", default-features = false, features = ["png"] }
 pollster = "0.4"
 
 [profile.release]

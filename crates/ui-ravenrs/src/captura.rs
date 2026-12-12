@@ -130,6 +130,42 @@ fn beta(carga: Carga) -> Beta {
     Beta::new(compartilhado, RecentErrors::default(), |_| String::new())
 }
 
+/// A Beta com a Projeção de uma sessão de 8 fotos inventadas (degradês), a prévia num quadro.
+fn com_a_projecao(beta: Beta, pasta: &std::path::Path) -> Beta {
+    use crate::projecao::fotos::FotoDaProjecao;
+    use crate::projecao::projetor::Projetor;
+    use crate::projecao::tela::TelaDaProjecao;
+    let prontas: Vec<FotoDaProjecao> = (0..8u32)
+        .map(|i| {
+            let (w, h) = if i % 3 == 1 { (400, 600) } else { (600, 400) };
+            let imagem = image::RgbImage::from_fn(w, h, |x, y| {
+                image::Rgb([
+                    (120 + x * 135 / w) as u8,
+                    (60 + y * 120 / h) as u8,
+                    (i * 30 % 200) as u8,
+                ])
+            });
+            let revelada = pasta.join(format!("{i}.jpg"));
+            imagem.save(&revelada).expect("foto");
+            FotoDaProjecao {
+                id: format!("f{i}"),
+                nome: format!("IMG_{:04}.JPG", 100 + i),
+                revelada,
+            }
+        })
+        .collect();
+    let quadro = ravenrs::prelude::ImageData::from_fn(640, 360, |x, y| {
+        let luz = 1.0
+            - (((x as f32 - 320.0) / 320.0).powi(2) + ((y as f32 - 180.0) / 180.0).powi(2))
+                .min(1.0)
+                * 0.7;
+        ravenrs::prelude::Color::rgb(0.85 * luz, 0.62 * luz, 0.38 * luz)
+    })
+    .expect("quadro");
+    let projetor = Projetor::de_teste(pasta, "Ensaio teste A", prontas, quadro, 42_000);
+    beta.com_projecao(TelaDaProjecao::new(projetor))
+}
+
 #[test]
 fn capturas() {
     let pago = PagoNoCaixa {
@@ -165,8 +201,13 @@ fn capturas() {
     ];
     let pasta = std::env::var_os("VLB_CAPTURAS").map(std::path::PathBuf::from);
     let gpu = pasta.as_ref().and_then(|_| gpu());
-    for (nome, carga) in telas {
-        let tela = beta(carga);
+    let fotos_da_projecao = tempfile::tempdir().expect("pasta");
+    let mut telas: Vec<(&str, Beta)> = telas.into_iter().map(|(n, c)| (n, beta(c))).collect();
+    telas.push((
+        "beta-projecao",
+        com_a_projecao(beta(Carga::SemSessao), fotos_da_projecao.path()),
+    ));
+    for (nome, tela) in telas {
         match (&pasta, &gpu) {
             (Some(pasta), Some(gpu)) => {
                 let imagem = desenhar(gpu, tela);
