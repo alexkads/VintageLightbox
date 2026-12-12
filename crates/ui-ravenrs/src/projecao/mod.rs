@@ -3,11 +3,13 @@
 //!
 //! | Peça | O que faz |
 //! |---|---|
-//! | [`fotos`] | As fotos da sessão neste computador, reveladas, para a pasta da Projeção. |
+//! | [`escolha`] | A escolha das fotos, de uma ou de várias sessões, para o mesmo vídeo. |
+//! | [`fotos`] | As fotos escolhidas (ou as de uma sessão), reveladas, numa pasta comum. |
 //! | [`motor`] | Os modelos de projetor, o carrossel e o vídeo gerado pelo motor. |
 //! | [`projetor`] | O motor em segundo plano: fotos, prévia e vídeos, sem segurar a janela. |
 //! | [`tela`] | A tela (P1, P3 e P4 da prancha), só com componentes do RavenRS. |
 
+pub mod escolha;
 pub mod fotos;
 pub mod motor;
 pub mod projetor;

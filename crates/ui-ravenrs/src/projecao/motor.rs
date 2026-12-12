@@ -108,8 +108,8 @@ impl Formato {
     pub fn nome(self) -> &'static str {
         match self {
             Self::Tv => "16:9 · TV",
-            Self::Celular => "9:16 · celular",
-            Self::Quadrado => "1:1 · redes",
+            Self::Celular => "9:16 · Reels e Stories",
+            Self::Quadrado => "1:1 · feed do Instagram",
         }
     }
 

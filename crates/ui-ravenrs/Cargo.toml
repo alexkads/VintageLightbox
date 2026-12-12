@@ -25,6 +25,12 @@ default-run = "vintagelightbox-raven"
 name = "vintagelightbox-raven"
 path = "src/main.rs"
 
+# Como o Raven Test Studio (RTS) acha e abre a Beta no canal de teste (--e2e-serve).
+[package.metadata.ravenrs.e2e]
+app = "VintageLightbox Beta"
+binary = "vintagelightbox-raven"
+variable = "VLB_BETA"
+
 [dependencies]
 # 🔒 Fixado por `rev`, como no e-commerce: o balcão não tem o RavenRS ao lado.
 # Lacuna do RavenRS se resolve no RavenRS (issue + PR), e aqui só sobe o `rev`.
@@ -46,9 +52,13 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 uuid = { version = "1", features = ["v4"] }
 # As fotos reveladas da Projeção: miniaturas da tira e os quadros da prévia (PNG do motor).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# O canal de teste do RTS (`src/e2e.rs`), fechado até a Beta abrir com --e2e-serve.
+ravenrs-e2e = { git = "https://github.com/alexkads/RavenRS", rev = "ab2e58bc5c6ebe829fea41f67242ccde92f3486d" }
+ravenrs-e2e-wire = { git = "https://github.com/alexkads/RavenRS", rev = "ab2e58bc5c6ebe829fea41f67242ccde92f3486d", features = ["serve"] }
+# O catálogo temporário da sessão de teste.
+tempfile = "3"
 
 [dev-dependencies]
-tempfile = "3"
 pollster = "0.4"
 
 [profile.release]

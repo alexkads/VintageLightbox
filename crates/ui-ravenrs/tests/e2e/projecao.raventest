@@ -1,0 +1,20 @@
+scenario: VintageLightbox Beta: compilado de duas sessões em projeção vintage
+// Fotos de duas sessões entram no mesmo vídeo (o compilado para o Instagram); o motor monta a prévia e gera.
+open VintageLightbox Beta                       | Abrir a Beta com as sessões de teste
+wait Ensaio de teste                            | As sessões de teste estão na lista
+click Projeção                                  | Abrir a Projeção pela barra lateral
+wait Sessões neste computador                   | A escolha lista as sessões com fotos
+click Ensaio de teste                           | Abrir as fotos do ensaio
+click IMG_1001.jpg                              | Marcar a primeira foto do ensaio
+click IMG_1003.jpg                              | Marcar a terceira foto do ensaio
+click Casamento de teste                        | Abrir as fotos do casamento
+click DSC_2002.jpg                              | Marcar uma foto do casamento
+wait Montar projeção · 3 fotos                  | Três fotos de duas sessões no vídeo
+click Montar projeção · 3 fotos                 | Montar a projeção com as três
+wait Modelos                                    | As fotos reveladas e a tela montada
+click Prata                                     | Trocar para o projetor Prata
+wait Preto e branco, grão fino                  | A descrição do modelo Prata
+click Gerar vídeo…                              | Abrir o diálogo das versões
+wait 9:16 · Reels e Stories                     | As versões para o Instagram
+click Gerar                                     | Gerar o vídeo
+wait Cancelar                                   | O vídeo começou a ser gerado, com o andamento

@@ -1,9 +1,12 @@
-//! 📸 As fotos do cliente para a Projeção: as da sessão que estão neste computador, reveladas.
+//! 📸 As fotos para a Projeção: as que estão neste computador, de **uma ou várias sessões**,
+//! reveladas.
 //!
-//! - **Quais:** as do catálogo com `Photo::sessao()` igual à sessão, sem as marcadas como
-//!   Reject, na ordem em que foram importadas (a ordem do cartão da câmera).
+//! - **Quais ([`Origem`]):** as escolhidas uma a uma, de qualquer sessão (o compilado para o
+//!   Instagram; dono, 12/12/2026: *"a projeção não deveria ficar presa a uma sessão"*), ou o
+//!   atalho de uma sessão inteira, sem as marcadas como Reject, na ordem da importação.
 //! - **Reveladas, nunca o bruto:** cada uma passa pelo `ExportPhotoUseCase`, o mesmo caminho do
-//!   "Exportar" do app, para um JPEG em `<pasta da Projeção>/fotos/`. O bruto, os parâmetros e os
+//!   "Exportar" do app, para um JPEG em `<catálogo>/Projeção/.fotos/`, que todas as projeções
+//!   dividem: a foto que entra em dois vídeos se revela uma vez. O bruto, os parâmetros e os
 //!   caches da Revelação não mudam (contrato da foto).
 //! - **Reaproveitadas:** enquanto a revelação da foto não muda ([`chave_da_revelacao`]), o JPEG
 //!   já exportado serve.
@@ -33,8 +36,33 @@ pub struct FotoDaProjecao {
     pub revelada: PathBuf,
 }
 
-/// A pasta de uma Projeção: `<catálogo>/Projeção/<título da sessão> (<id curto>)/`.
-pub fn pasta_da_projecao(catalogo: &Path, titulo: &str, sessao_id: &str) -> PathBuf {
+/// De onde vêm as fotos de uma Projeção.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origem {
+    /// As fotos de uma sessão, sem Reject, na ordem da importação (o atalho das Sessões).
+    Sessao(String),
+    /// As fotos escolhidas, de qualquer sessão, na ordem da escolha.
+    Fotos(Vec<String>),
+}
+
+/// Uma foto do catálogo para a escolha: de que sessão é e onde está a miniatura.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FotoDoCatalogo {
+    pub id: String,
+    pub nome: String,
+    pub sessao: Option<String>,
+    pub importada: chrono::DateTime<chrono::Utc>,
+    /// A miniatura do catálogo, se o app de sempre já a fez; senão, o original.
+    pub miniatura: PathBuf,
+}
+
+/// As reveladas de todas as projeções: `<catálogo>/Projeção/.fotos/`.
+pub fn pasta_das_reveladas(catalogo: &Path) -> PathBuf {
+    catalogo.join("Projeção").join(".fotos")
+}
+
+/// A pasta de uma Projeção, onde ficam os vídeos: `<catálogo>/Projeção/<título>/`.
+pub fn pasta_da_projecao(catalogo: &Path, titulo: &str) -> PathBuf {
     let titulo: String = titulo
         .chars()
         .map(|c| {
@@ -46,15 +74,50 @@ pub fn pasta_da_projecao(catalogo: &Path, titulo: &str, sessao_id: &str) -> Path
         })
         .collect();
     let titulo = titulo.trim();
-    let titulo = if titulo.is_empty() { "Sessão" } else { titulo };
-    let curto: String = sessao_id
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .take(8)
+    let titulo = if titulo.is_empty() {
+        "Projeção"
+    } else {
+        titulo
+    };
+    catalogo.join("Projeção").join(titulo)
+}
+
+/// Todas as fotos do catálogo que podem entrar num vídeo (sem Reject), da importação mais nova
+/// para a mais velha.
+pub fn listar(fotos: Vec<Photo>) -> Vec<FotoDoCatalogo> {
+    let mut lista: Vec<FotoDoCatalogo> = fotos
+        .into_iter()
+        .filter(|f| f.flag() != Some(Flag::Reject))
+        .map(|f| FotoDoCatalogo {
+            id: f.id().to_string(),
+            nome: nome_de(&f),
+            sessao: f.sessao().map(str::to_owned),
+            importada: f.imported_at(),
+            miniatura: f
+                .thumbnail_path()
+                .map(|m| m.as_path().to_path_buf())
+                .filter(|m| m.is_file())
+                .unwrap_or_else(|| f.file_path().as_path().to_path_buf()),
+        })
         .collect();
-    catalogo
-        .join("Projeção")
-        .join(format!("{titulo} ({curto})"))
+    lista.sort_by(|a, b| {
+        b.importada
+            .cmp(&a.importada)
+            .then_with(|| a.nome.cmp(&b.nome))
+    });
+    lista
+}
+
+/// As fotos da origem, na ordem do carrossel.
+pub fn da_origem(fotos: Vec<Photo>, origem: &Origem) -> Vec<Photo> {
+    match origem {
+        Origem::Sessao(sessao_id) => escolher(fotos, sessao_id),
+        Origem::Fotos(ids) => {
+            let mut por_id: std::collections::HashMap<String, Photo> =
+                fotos.into_iter().map(|f| (f.id().to_string(), f)).collect();
+            ids.iter().filter_map(|id| por_id.remove(id)).collect()
+        }
+    }
 }
 
 /// As fotos da sessão que entram no carrossel, na ordem: da sessão, sem Reject, por importação
@@ -119,21 +182,20 @@ pub async fn abrir_catalogo(catalogo: &Path) -> Result<Arc<dyn PhotoRepository>,
     Ok(Arc::new(infrastructure::PhotoRepositoryImpl::new(pool)))
 }
 
-/// Revela as fotos da sessão para a pasta da Projeção, uma a uma, dizendo a cada uma quantas
-/// já estão prontas. Uma foto que não revela fica de fora, com o motivo no log: as outras seguem.
+/// Revela as fotos da origem para `destino`, uma a uma, dizendo a cada uma quantas já estão
+/// prontas. Uma foto que não revela fica de fora, com o motivo no log: as outras seguem.
 pub async fn revelar(
     repositorio: Arc<dyn PhotoRepository>,
-    sessao_id: &str,
-    pasta: &Path,
+    origem: &Origem,
+    destino: &Path,
     mut andamento: impl FnMut(usize, usize),
 ) -> Result<Vec<FotoDaProjecao>, String> {
     let todas = repositorio
         .find_all()
         .await
         .map_err(|e| format!("o catálogo não leu: {e}"))?;
-    let escolhidas = escolher(todas, sessao_id);
-    let destino = pasta.join("fotos");
-    std::fs::create_dir_all(&destino).map_err(|e| format!("{}: {e}", destino.display()))?;
+    let escolhidas = da_origem(todas, origem);
+    std::fs::create_dir_all(destino).map_err(|e| format!("{}: {e}", destino.display()))?;
     let exportar = ExportPhotoUseCase::new(
         repositorio,
         Arc::new(infrastructure::ImageExporterImpl::new()),
@@ -171,11 +233,11 @@ mod testes {
     use super::*;
 
     #[test]
-    fn a_pasta_da_projecao_tem_o_titulo_e_o_id_curto() {
-        let pasta = pasta_da_projecao(Path::new("/cat"), "Família: Souza", "8f1e-22aa-bb33");
-        assert_eq!(pasta, Path::new("/cat/Projeção/Família- Souza (8f1e22aa)"));
-        let sem_titulo = pasta_da_projecao(Path::new("/cat"), " ", "x1");
-        assert_eq!(sem_titulo, Path::new("/cat/Projeção/Sessão (x1)"));
+    fn a_pasta_da_projecao_tem_o_titulo() {
+        let pasta = pasta_da_projecao(Path::new("/cat"), "Instagram: dezembro");
+        assert_eq!(pasta, Path::new("/cat/Projeção/Instagram- dezembro"));
+        let sem_titulo = pasta_da_projecao(Path::new("/cat"), " ");
+        assert_eq!(sem_titulo, Path::new("/cat/Projeção/Projeção"));
     }
 }
 
@@ -221,9 +283,13 @@ mod catalogo_de_verdade {
             let repositorio: Arc<dyn PhotoRepository> = Arc::new(repositorio);
             let projecao = pasta.path().join("Projeção");
             let mut passos = Vec::new();
-            let prontas = revelar(repositorio.clone(), "s1", &projecao, |a, b| {
-                passos.push((a, b))
-            })
+            let destino = projecao.join("fotos");
+            let prontas = revelar(
+                repositorio.clone(),
+                &Origem::Sessao("s1".into()),
+                &destino,
+                |a, b| passos.push((a, b)),
+            )
             .await
             .unwrap();
             assert_eq!(prontas.len(), 2, "só as duas da sessão que não são Reject");
@@ -239,10 +305,40 @@ mod catalogo_de_verdade {
                 .modified()
                 .unwrap();
             std::thread::sleep(std::time::Duration::from_millis(1100));
-            let de_novo = revelar(repositorio, "s1", &projecao, |_, _| {})
-                .await
-                .unwrap();
+            let de_novo = revelar(
+                repositorio.clone(),
+                &Origem::Sessao("s1".into()),
+                &destino,
+                |_, _| {},
+            )
+            .await
+            .unwrap();
             assert_eq!(de_novo, prontas);
+            // 🧺 O compilado: fotos de duas sessões, na ordem escolhida, e a já revelada serve.
+            let outra = repositorio
+                .find_all()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|f| f.sessao() == Some("outra"))
+                .unwrap()
+                .id()
+                .to_string();
+            let ids = vec![outra.clone(), prontas[1].id.clone()];
+            let compilado = revelar(
+                repositorio.clone(),
+                &Origem::Fotos(ids),
+                &destino,
+                |_, _| {},
+            )
+            .await
+            .unwrap();
+            let ordem: Vec<&str> = compilado.iter().map(|f| f.id.as_str()).collect();
+            assert_eq!(ordem, [outra.as_str(), prontas[1].id.as_str()]);
+            // A escolha lista as três que não são Reject, de todas as sessões.
+            let lista = listar(repositorio.find_all().await.unwrap());
+            assert_eq!(lista.len(), 3);
+            assert!(lista.iter().any(|f| f.sessao.as_deref() == Some("outra")));
             let depois = std::fs::metadata(&prontas[0].revelada)
                 .unwrap()
                 .modified()

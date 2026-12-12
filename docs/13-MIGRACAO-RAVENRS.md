@@ -118,11 +118,21 @@ pela lib `ravenrs-effects-video-cli` do RavenRS, no mesmo processo e no mesmo `r
 nova, só da Beta: exceção declarada à decisão 0 da #51. O app de sempre não ganha nada, e a regra 0
 continua valendo.
 
-- **Entrada:** escolha a sessão na lista e clique em "Projeção", ou dê duplo clique na linha.
-- **Fotos:** as da sessão que estão neste computador, sem as marcadas como Reject, na ordem da
-  importação. Cada uma sai **revelada** pelo `ExportPhotoUseCase` (o "Exportar" do app) para
-  `fotos/`. Uma foto já exportada se reaproveita enquanto a revelação não muda. O bruto e os
-  parâmetros nunca mudam.
+- **Não fica presa a uma sessão** (#68; dono, 12/12/2026: *"eu poderia pegar várias fotos de
+  outras sessões para fazer um compilado e colocar em nosso Instagram"*).
+- **Entradas:**
+  - **"Projeção", na barra lateral:** a escolha livre (`projecao/escolha.rs`). À esquerda, as
+    sessões que têm fotos neste computador; à direita, as fotos da sessão aberta, com uma caixa
+    de marcar em cada uma; embaixo, as escolhidas, na ordem do vídeo (arraste ou Alt + setas),
+    e o nome do vídeo (sem nome, "Compilado de <dia>"). "Montar projeção" abre o projetor.
+  - **"Projeção da sessão", no cabeçalho das Sessões:** o atalho, com as fotos da sessão marcada
+    na lista (ou duplo clique na linha). Sem linha marcada, abre a escolha livre.
+  - **"Trocar fotos", dentro da Projeção:** volta à escolha com as fotos do vídeo marcadas.
+- **Fotos:** as escolhidas, de qualquer sessão, na ordem da escolha; no atalho, as da sessão sem
+  as marcadas como Reject, na ordem da importação. Cada uma sai **revelada** pelo
+  `ExportPhotoUseCase` (o "Exportar" do app) para `<catálogo>/Projeção/.fotos/`, que todas as
+  projeções dividem: uma foto já exportada se reaproveita enquanto a revelação não muda. O bruto e
+  os parâmetros nunca mudam.
 - **Modelos de projetor** (`projecao/motor.rs`):
 
   | Modelo | Cor | Onde projeta | Lente e poeira |
@@ -134,11 +144,10 @@ continua valendo.
 
 - **Prévia:** o motor monta a projeção em 16:9, e o `VideoPreview` toca os quadros a 640 px, de
   meio em meio segundo. A tira reordena por arrasto ou Alt + setas.
-- **Gerar vídeo:** 16:9 (TV), 9:16 (celular) e 1:1 (redes), uma versão por vez, com andamento e
+- **Gerar vídeo:** 16:9 (TV), 9:16 (Reels e Stories) e 1:1 (feed do Instagram), uma versão por vez, com andamento e
   "Cancelar". O operador continua trabalhando enquanto gera. Antes de começar, o espaço livre é
   conferido.
-- **Pasta:** `<catálogo>/Projeção/<título da sessão> (<id curto>)/`. Nela ficam:
-  - `fotos/`;
+- **Pasta:** `<catálogo>/Projeção/<nome do vídeo>/` (o título da sessão, no atalho). Nela ficam:
   - os vídeos `<título> — projeção <modelo> <formato>.mp4`;
   - o `.ecproj` de cada vídeo, que abre no EffectCraft.
 
@@ -153,6 +162,21 @@ O teste que gera os vídeos de verdade (cada modelo, os três formatos, conferid
 
 ```bash
 VLB_MOTOR_DE_VERDADE=1 cargo test --release --manifest-path crates/ui-ravenrs/Cargo.toml projecao::motor
+```
+
+## 🧪 Teste com o Raven Test Studio (RTS)
+
+A Beta tem o canal de teste do RavenRS (`crates/ui-ravenrs/src/e2e.rs`): com `--e2e-serve`, ela
+abre sobre duas sessões de teste e um catálogo temporário com fotos inventadas, sem ler o catálogo,
+o Chaveiro nem o site de quem usa. Os cenários ficam em `crates/ui-ravenrs/tests/e2e/` e vão
+embutidos no binário. O de hoje monta um compilado de duas sessões, troca o modelo e gera o vídeo.
+
+```bash
+# no checkout do RavenRS, no mesmo rev do Cargo.toml da Beta
+cargo build --manifest-path tools/raven-test-studio/Cargo.toml
+# com a janela à vista, devagar, e aberta no fim para olhar
+VLB_BETA=<binário da Beta> raven-test-studio --project crates/ui-ravenrs --run-all \
+  --headed --slow-mo 900 --keep-open always
 ```
 
 ## Para desenvolver

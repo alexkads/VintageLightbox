@@ -35,7 +35,9 @@ use ravenrs::widgets::grid::{CellAlign, DataGrid, GridColumn, GridData, Value};
 use std::collections::BTreeSet;
 
 use crate::dados::{Carga, Lista};
-use crate::projecao::projetor::Projetor;
+use crate::projecao::escolha::TelaDaEscolha;
+use crate::projecao::fotos::{FotoDaProjecao, Origem};
+use crate::projecao::projetor::{Fotos, Projetor};
 use crate::projecao::tela::TelaDaProjecao;
 
 /// Quanto do fim da sessão o relato pode mostrar (o `FLIGHT_SECONDS` do Raven Finanças).
@@ -144,6 +146,8 @@ pub struct Beta {
     selecao: State<BTreeSet<usize>>,
     /// A Projeção aberta (#63), no lugar da lista.
     projecao: State<Option<TelaDaProjecao>>,
+    /// A escolha das fotos da Projeção, de uma ou várias sessões, no lugar da lista.
+    escolha: State<Option<TelaDaEscolha>>,
 }
 
 impl std::fmt::Debug for Beta {
@@ -192,6 +196,7 @@ impl Beta {
             relator,
             selecao: State::new(BTreeSet::new()),
             projecao: State::new(None),
+            escolha: State::new(None),
         }
     }
 
@@ -202,23 +207,61 @@ impl Beta {
         self
     }
 
-    /// Abre a Projeção de uma sessão.
+    fn acordador(compartilhado: &Arc<Compartilhado>) -> Arc<dyn Fn() + Send + Sync> {
+        let c = compartilhado.clone();
+        Arc::new(move || c.acordar())
+    }
+
+    /// Abre a Projeção: das fotos de uma sessão (o atalho das Sessões) ou das escolhidas.
     fn abrir_projecao(
         compartilhado: &Arc<Compartilhado>,
         projecao: &State<Option<TelaDaProjecao>>,
-        sessao: &SessaoFotografica,
+        titulo: &str,
+        origem: Origem,
     ) {
-        let acordar = {
-            let c = compartilhado.clone();
-            Arc::new(move || c.acordar()) as Arc<dyn Fn() + Send + Sync>
-        };
         let projetor = Projetor::abrir(
             &crate::dados::catalogo(),
-            &sessao.id,
-            &sessao.titulo,
-            acordar,
+            titulo,
+            origem,
+            Self::acordador(compartilhado),
         );
         projecao.set(Some(TelaDaProjecao::new(projetor)));
+    }
+
+    /// Abre a escolha das fotos, já com estas marcadas.
+    fn abrir_escolha(
+        compartilhado: &Arc<Compartilhado>,
+        escolha: &State<Option<TelaDaEscolha>>,
+        escolhidas: Vec<String>,
+        titulo: String,
+    ) {
+        let titulos = match compartilhado.carga() {
+            Carga::Pronta(lista) => lista
+                .sessoes
+                .iter()
+                .map(|s| (s.id.clone(), s.titulo.clone()))
+                .collect(),
+            _ => Default::default(),
+        };
+        escolha.set(Some(TelaDaEscolha::abrir(
+            &crate::dados::catalogo(),
+            titulos,
+            escolhidas,
+            titulo,
+            Self::acordador(compartilhado),
+        )));
+    }
+
+    /// Fecha a Projeção e a escolha: de volta às Sessões.
+    fn fechar_projecao(
+        projecao: &State<Option<TelaDaProjecao>>,
+        escolha: &State<Option<TelaDaEscolha>>,
+    ) {
+        if let Some(tela) = projecao.get() {
+            tela.projetor.cancelar();
+        }
+        projecao.set(None);
+        escolha.set(None);
     }
 
     /// O toast da volta que falhou: as duas interfaces nunca fecham juntas.
@@ -228,9 +271,29 @@ impl Beta {
     }
 
     fn barra_lateral(&self, conta: Option<&crate::dados::Conta>) -> impl View + use<> {
+        let na_projecao = self.projecao.get().is_some() || self.escolha.get().is_some();
+        let (p1, e1) = (self.projecao.clone(), self.escolha.clone());
+        let (p2, e2, c2) = (
+            self.projecao.clone(),
+            self.escolha.clone(),
+            self.compartilhado.clone(),
+        );
         let itens: Vec<AnyView> = vec![
             Box::new(SidebarSection::new("Operação")),
-            Box::new(SidebarItem::new(IconName::Camera, "Sessões fotográficas").selected(true)),
+            Box::new(
+                SidebarItem::new(IconName::Camera, "Sessões fotográficas")
+                    .selected(!na_projecao)
+                    .on_click(move || Self::fechar_projecao(&p1, &e1)),
+            ),
+            Box::new(
+                SidebarItem::new(IconName::Video, "Projeção")
+                    .selected(na_projecao)
+                    .on_click(move || {
+                        if p2.get().is_none() && e2.get().is_none() {
+                            Self::abrir_escolha(&c2, &e2, Vec::new(), String::new());
+                        }
+                    }),
+            ),
             Box::new(SidebarItem::new(IconName::Calculator, "Caixa").disabled(true)),
             Box::new(SidebarItem::new(IconName::Inbox, "Chatbot").disabled(true)),
             Box::new(SidebarItem::new(IconName::CalendarDays, "Agendamentos").disabled(true)),
@@ -287,25 +350,69 @@ impl Beta {
 
     fn cabecalho(&self, lista: Option<&Lista>) -> AnyView {
         if let Some(tela) = self.projecao.get() {
-            let projecao = self.projecao.clone();
-            return Box::new(tela.cabecalho(
+            let (projecao, escolha) = (self.projecao.clone(), self.escolha.clone());
+            let trocar = {
+                let (c, p, e, tela) = (
+                    self.compartilhado.clone(),
+                    self.projecao.clone(),
+                    self.escolha.clone(),
+                    tela.clone(),
+                );
                 move || {
-                    if let Some(tela) = projecao.get() {
-                        tela.projetor.cancelar();
+                    // A escolha volta com as fotos desta projeção marcadas, na mesma ordem.
+                    let escolhidas = match tela.projetor.ler(|e| e.fotos.clone()) {
+                        Some(Fotos::Prontas(prontas)) => prontas
+                            .iter()
+                            .map(|f: &FotoDaProjecao| f.id.clone())
+                            .collect(),
+                        _ => match &tela.projetor.origem {
+                            Origem::Fotos(ids) => ids.clone(),
+                            Origem::Sessao(_) => Vec::new(),
+                        },
+                    };
+                    tela.projetor.cancelar();
+                    p.set(None);
+                    Self::abrir_escolha(&c, &e, escolhidas, tela.projetor.titulo.clone());
+                }
+            };
+            return Box::new(tela.cabecalho(
+                move || Self::fechar_projecao(&projecao, &escolha),
+                trocar,
+                self.barra.clone(),
+            ));
+        }
+        if let Some(tela) = self.escolha.get() {
+            let (projecao, escolha) = (self.projecao.clone(), self.escolha.clone());
+            let montar = {
+                let (c, p, e, tela) = (
+                    self.compartilhado.clone(),
+                    self.projecao.clone(),
+                    self.escolha.clone(),
+                    tela.clone(),
+                );
+                move || {
+                    let ids = tela.escolhidas.get();
+                    if ids.is_empty() {
+                        return;
                     }
-                    projecao.set(None);
-                },
+                    Self::abrir_projecao(&c, &p, &tela.titulo_do_video(), Origem::Fotos(ids));
+                    e.set(None);
+                }
+            };
+            return Box::new(tela.cabecalho(
+                move || Self::fechar_projecao(&projecao, &escolha),
+                montar,
                 self.barra.clone(),
             ));
         }
         // A sessão é lida na hora do clique, não na hora do desenho: a linha marcada por último
         // é a que vale. Sem linha marcada, o clique diz o que fazer em vez de não fazer nada.
         let abrir = {
-            let (c, p, selecao, toasts) = (
+            let (c, p, selecao, escolha) = (
                 self.compartilhado.clone(),
                 self.projecao.clone(),
                 self.selecao.clone(),
-                self.toasts.clone(),
+                self.escolha.clone(),
             );
             let (busca, hoje) = (self.busca.clone(), self.hoje.clone());
             let sessoes = lista.map(|l| l.sessoes.clone()).unwrap_or_default();
@@ -322,13 +429,16 @@ impl Beta {
                     .into_iter()
                     .next()
                     .and_then(|i| visiveis.get(i).copied());
+                // Com uma sessão marcada, o atalho: as fotos dela. Sem, a escolha livre, de
+                // qualquer sessão (o compilado para o Instagram).
                 match escolhida {
-                    Some(sessao) => Self::abrir_projecao(&c, &p, sessao),
-                    None => toasts.show(
-                        "Escolha uma sessão",
-                        "Clique numa linha da lista e depois em Projeção, ou dê duplo clique na linha.",
-                        Tone::Neutral,
+                    Some(sessao) => Self::abrir_projecao(
+                        &c,
+                        &p,
+                        &sessao.titulo,
+                        Origem::Sessao(sessao.id.clone()),
                     ),
+                    None => Self::abrir_escolha(&c, &escolha, Vec::new(), String::new()),
                 }
             }
         };
@@ -354,7 +464,7 @@ impl Beta {
                         .disabled(true),
                 )
                 .action(
-                    Button::new("Projeção")
+                    Button::new("Projeção da sessão")
                         .icon(IconName::Video)
                         .on_click(abrir),
                 )
@@ -369,10 +479,11 @@ impl Beta {
 
     fn barra_de_rodape(&self) -> impl View + use<> {
         let relator = self.relator.clone();
-        let centro = self
-            .projecao
-            .get()
-            .map_or_else(|| "Interface RavenRS · Beta".to_owned(), |t| t.no_rodape());
+        let centro = match (self.projecao.get(), self.escolha.get()) {
+            (Some(t), _) => t.no_rodape(),
+            (None, Some(e)) => e.no_rodape(),
+            (None, None) => "Interface RavenRS · Beta".to_owned(),
+        };
         StatusBar::new()
             .left((
                 StatusBar::action(format!("VintageLightbox · versão {}", crate::VERSAO))
@@ -504,7 +615,7 @@ impl Beta {
             let sessoes: Vec<SessaoFotografica> = visiveis.iter().map(|s| (*s).clone()).collect();
             move |indice: usize| {
                 if let Some(sessao) = sessoes.get(indice) {
-                    Self::abrir_projecao(&c, &p, sessao);
+                    Self::abrir_projecao(&c, &p, &sessao.titulo, Origem::Sessao(sessao.id.clone()));
                 }
             }
         };
@@ -523,6 +634,9 @@ impl Beta {
     fn conteudo(&self, carga: &Carga) -> AnyView {
         if let Some(tela) = self.projecao.get() {
             tela.avisos(&self.toasts);
+            return tela.corpo();
+        }
+        if let Some(tela) = self.escolha.get() {
             return tela.corpo();
         }
         match carga {

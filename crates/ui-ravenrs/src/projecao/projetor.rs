@@ -19,7 +19,7 @@ use ravenrs::prelude::ImageData;
 use ravenrs_effects_video_cli::engine::Session;
 use ravenrs_effects_video_cli::projector;
 
-use super::fotos::{self, FotoDaProjecao};
+use super::fotos::{self, FotoDaProjecao, Origem};
 use super::motor::{self, Falha, Formato, Modelo, Pronto};
 
 /// Os quadros da prévia vêm de meio em meio segundo.
@@ -106,10 +106,12 @@ enum Pedido {
     },
 }
 
-/// O projetor de uma sessão.
+/// O projetor de uma Projeção: fotos de uma sessão ou de várias.
 pub struct Projetor {
     pub pasta: PathBuf,
     pub titulo: String,
+    /// De onde vieram as fotos (o "Trocar fotos" parte delas).
+    pub origem: Origem,
     estado: Arc<Mutex<Estado>>,
     quadros: Arc<Mutex<HashMap<u64, ImageData>>>,
     /// As miniaturas da tira, feitas uma vez por foto.
@@ -133,10 +135,10 @@ impl std::fmt::Debug for Projetor {
 type Acordar = Arc<dyn Fn() + Send + Sync>;
 
 impl Projetor {
-    /// Abre a Projeção da sessão: a pasta, as fotos reveladas (em segundo plano) e as duas
+    /// Abre uma Projeção: a pasta dos vídeos, as fotos reveladas (em segundo plano) e as duas
     /// sessões do motor.
-    pub fn abrir(catalogo: &Path, sessao_id: &str, titulo: &str, acordar: Acordar) -> Arc<Self> {
-        let pasta = fotos::pasta_da_projecao(catalogo, titulo, sessao_id);
+    pub fn abrir(catalogo: &Path, titulo: &str, origem: Origem, acordar: Acordar) -> Arc<Self> {
+        let pasta = fotos::pasta_da_projecao(catalogo, titulo);
         let _ = std::fs::create_dir_all(&pasta);
         limpar_pela_metade(&pasta);
         let estado = Arc::new(Mutex::new(Estado {
@@ -152,6 +154,7 @@ impl Projetor {
         let projetor = Arc::new(Self {
             pasta: pasta.clone(),
             titulo: titulo.to_owned(),
+            origem,
             estado,
             quadros: Arc::default(),
             miniaturas: Mutex::default(),
@@ -164,14 +167,10 @@ impl Projetor {
         // As fotos, reveladas pelo catálogo.
         {
             let p = projetor.clone();
-            let (catalogo, sessao_id, acordar) = (
-                catalogo.to_path_buf(),
-                sessao_id.to_owned(),
-                acordar.clone(),
-            );
+            let (catalogo, acordar) = (catalogo.to_path_buf(), acordar.clone());
             std::thread::Builder::new()
                 .name("projecao-fotos".into())
-                .spawn(move || p.revelar(&catalogo, &sessao_id, &acordar))
+                .spawn(move || p.revelar(&catalogo, &acordar))
                 .ok();
         }
         {
@@ -225,6 +224,7 @@ impl Projetor {
         Arc::new(Self {
             pasta: pasta.to_path_buf(),
             titulo: titulo.to_owned(),
+            origem: Origem::Fotos(Vec::new()),
             estado: Arc::new(Mutex::new(estado)),
             quadros: Arc::new(Mutex::new(HashMap::from([(0, quadro)]))),
             miniaturas: Mutex::new(miniaturas),
@@ -346,7 +346,7 @@ impl Projetor {
         acordar();
     }
 
-    fn revelar(&self, catalogo: &Path, sessao_id: &str, acordar: &Acordar) {
+    fn revelar(&self, catalogo: &Path, acordar: &Acordar) {
         let rt = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -356,7 +356,8 @@ impl Projetor {
         };
         let resultado = rt.block_on(async {
             let repositorio = fotos::abrir_catalogo(catalogo).await?;
-            fotos::revelar(repositorio, sessao_id, &self.pasta, |feitas, total| {
+            let destino = fotos::pasta_das_reveladas(catalogo);
+            fotos::revelar(repositorio, &self.origem, &destino, |feitas, total| {
                 self.mudar(acordar, |s| s.fotos = Fotos::Revelando(feitas, total));
             })
             .await
@@ -372,10 +373,10 @@ impl Projetor {
         }
         self.mudar(acordar, |s| {
             s.fotos = match resultado {
-                Ok(prontas) if prontas.is_empty() => Fotos::Falhou(
-                    "Esta sessão não tem fotos neste computador. Por enquanto a Projeção usa as fotos importadas neste balcão (no VintageLightbox de sempre)."
-                        .into(),
-                ),
+                Ok(prontas) if prontas.is_empty() => Fotos::Falhou(match self.origem {
+                    Origem::Sessao(_) => "Esta sessão não tem fotos neste computador. Use \"Trocar fotos\" para escolher fotos de outras sessões, ou importe as desta no VintageLightbox de sempre.".into(),
+                    Origem::Fotos(_) => "Nenhuma das fotos escolhidas revelou. Use \"Trocar fotos\" para escolher outras.".into(),
+                }),
                 Ok(prontas) => Fotos::Prontas(prontas),
                 Err(motivo) => Fotos::Falhou(motivo),
             }
@@ -587,8 +588,8 @@ impl Projetor {
     }
 }
 
-/// A miniatura de uma foto revelada para a tira.
-fn miniatura(revelada: &Path) -> Option<ImageData> {
+/// A miniatura de uma foto para a tira e para a escolha.
+pub fn miniatura(revelada: &Path) -> Option<ImageData> {
     let imagem = image::open(revelada).ok()?.thumbnail(240, 160).to_rgba8();
     ImageData::from_rgba8(imagem.width(), imagem.height(), imagem.into_raw())
 }
@@ -728,8 +729,8 @@ mod ponta_a_ponta {
         let contador = acordou.clone();
         let projetor = Projetor::abrir(
             catalogo.path(),
-            "sessao-1",
             "Ensaio de ponta a ponta",
+            Origem::Sessao("sessao-1".into()),
             Arc::new(move || {
                 contador.fetch_add(1, Ordering::Relaxed);
             }),
