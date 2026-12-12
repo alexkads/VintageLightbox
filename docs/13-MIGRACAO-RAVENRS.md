@@ -54,11 +54,17 @@ lado da captura do app de hoje.
   etapa nova, suba `VERSAO_DO_POPUP`.
 - "Agora não" é a saída do `Esc`, e o `Enter` não tem botão: uma tecla apertada sem querer nunca tira
   o operador do gpui-kit.
-- Depois, a Beta fica no item **"Testar a interface RavenRS (Beta)"** das Configurações.
+- **A Beta está sempre à mão** (#66; dono, 12/12/2026: *"um botão para clicar e abrir a versão beta
+  em qualquer momento"*):
+  - o botão **"Testar Beta"** no pé da barra lateral, logo acima da conta (o espelho do "Voltar ao
+    VintageLightbox" da Beta);
+  - o item **"Testar a interface RavenRS (Beta)"** das Configurações.
+
+  Os dois aparecem sempre, sem depender de chave nem de rede.
 - **A chave do dono** é o [`docs/beta-ravenrs.json`](beta-ravenrs.json) do `main`
-  (`{"ativa": true}`), lido em segundo plano. Com `ativa: false`, sem o arquivo ou sem rede, nem
-  popup nem item. Desligar a Beta não pede versão nova. Em desenvolvimento, `VLB_BETA_RAVENRS=1`
-  liga sem ler o `main`.
+  (`{"ativa": true}`), lido em segundo plano, e só decide o **popup de anúncio**. Com
+  `ativa: false`, sem o arquivo ou sem rede, o popup não aparece. Desligar não pede versão nova. Em
+  desenvolvimento, `VLB_BETA_RAVENRS=1` liga sem ler o `main`.
 
 ### A ida
 

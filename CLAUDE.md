@@ -343,7 +343,8 @@ ou pelas Configurações, e volta quando quiser. O roteiro, as regras e como vol
 - **O lançamento do gpui-kit não depende dela:** o instalador, a atualização e o `make producao`
   seguem só com o `ui-gpui`. A Beta compila no balcão sob demanda (`scripts/preparar-beta-ravenrs.*`),
   com o balcão parado.
-- **A chave do dono** é o `docs/beta-ravenrs.json` do `main`: `{"ativa": false}` esconde tudo, sem versão.
+- **Sempre à mão:** o botão "Testar Beta" no pé da barra lateral e o item das Configurações aparecem
+  sempre (#66). A chave do dono (`docs/beta-ravenrs.json` do `main`) decide só o popup de anúncio.
 
 ## 🎙️ Avisos falados: vozes gravadas (skill `vozes-gravadas`)
 

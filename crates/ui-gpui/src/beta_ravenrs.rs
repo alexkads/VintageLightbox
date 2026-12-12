@@ -595,14 +595,15 @@ pub fn pedir(cx: &mut App) {
 }
 
 /// O texto do botão da barra lateral: o espelho do "Voltar ao VintageLightbox" da Beta.
-pub const NA_BARRA: &str = "Testar nova interface";
+pub const NA_BARRA: &str = "Testar Beta";
 
 /// O botão do pé da barra lateral (#66), logo acima da conta, no mesmo lugar em que a Beta tem
-/// o "Voltar ao VintageLightbox". Com a barra recolhida, só o ícone. Sem a chave ligada, nada.
+/// o "Voltar ao VintageLightbox". Com a barra recolhida, só o ícone.
+///
+/// 🔓 **Sempre visível** (dono, 12/12/2026: *"um botão para clicar e abrir a versão beta em
+/// qualquer momento"*): não depende da chave do `main` nem de rede. A chave só decide o popup
+/// de anúncio.
 pub fn botao_da_barra(barra_aberta: bool, cx: &App) -> Option<AnyElement> {
-    if !ligada(cx) {
-        return None;
-    }
     let botao = estilo::botao_contorno("beta-ravenrs-barra", cx)
         .icon(gpui_kit::component::Icon::new(
             crate::recursos::Icone::WandSparkles,
@@ -617,12 +618,9 @@ pub fn botao_da_barra(barra_aberta: bool, cx: &App) -> Option<AnyElement> {
     Some(div().w_full().pb(px(8.)).child(botao).into_any_element())
 }
 
-/// O item das Configurações: só com a chave do dono ligada.
+/// O item das Configurações: sempre, como o botão da barra (#66).
 pub fn item_das_configuracoes(cx: &App) -> Option<AnyElement> {
     let beta = cx.try_global::<BetaGlobal>()?.0.clone();
-    if !beta.upgrade()?.read(cx).ativa() {
-        return None;
-    }
     Some(
         div()
             .pt(px(4.))
@@ -740,18 +738,22 @@ mod testes {
         assert!(cx.update(|cx| ligada(cx)));
         cx.update(|cx| pedir(cx));
         assert!(beta.read_with(cx, |b, _| b.confirmando()));
+        // Com a chave desligada, o botão e o item continuam: só o popup de anúncio some.
         let (desligada, _outra) = montar(cx, false, true);
         assert!(!cx.update(|cx| ligada(cx)));
-        drop(desligada);
+        assert!(cx.update(|cx| botao_da_barra(true, cx).is_some()));
+        assert!(cx.update(|cx| item_das_configuracoes(cx).is_some()));
+        cx.update(|cx| pedir(cx));
+        assert!(desligada.read_with(cx, |b, _| b.confirmando()));
     }
 
-    /// A chave desligada esconde o popup e o item das Configurações.
+    /// A chave desligada esconde só o popup de anúncio (o botão e o item ficam, #66).
     #[gpui_kit::test]
-    fn a_chave_desligada_esconde_tudo(cx: &mut TestAppContext) {
+    fn a_chave_desligada_esconde_o_popup(cx: &mut TestAppContext) {
         let (beta, _pasta) = montar(cx, false, true);
         abrir(&beta, cx);
         assert!(!beta.read_with(cx, |b, _| b.popup_aberto()));
-        assert!(cx.update(|cx| item_das_configuracoes(cx).is_none()));
+        assert!(cx.update(|cx| item_das_configuracoes(cx).is_some()));
     }
 
     /// Com a Beta pronta, "Testar agora" confirma; o "Cancelar" não muda nada.
