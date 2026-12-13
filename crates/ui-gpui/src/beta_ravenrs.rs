@@ -756,14 +756,14 @@ mod testes {
         abrir(&beta, cx);
         beta.update(cx, |b, cx| b.agora_nao(cx));
         assert!(cx.update(|cx| ligada(cx)));
-        cx.update(|cx| pedir(cx));
+        cx.update(pedir);
         assert!(beta.read_with(cx, |b, _| b.confirmando()));
         // Com a chave desligada, o botão e o item continuam: só o popup de anúncio some.
         let (desligada, _outra) = montar(cx, false, true);
         assert!(!cx.update(|cx| ligada(cx)));
         assert!(cx.update(|cx| botao_da_barra(true, cx).is_some()));
         assert!(cx.update(|cx| item_das_configuracoes(cx).is_some()));
-        cx.update(|cx| pedir(cx));
+        cx.update(pedir);
         assert!(desligada.read_with(cx, |b, _| b.confirmando()));
     }
 
