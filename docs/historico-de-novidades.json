@@ -1,5 +1,17 @@
 [
   {
+    "versao": "0.1.208",
+    "data": "2026-12-12",
+    "titulo": "Conheça a nova interface, em teste, e monte vídeos de projetor antigo com as fotos.",
+    "importante": false,
+    "novidades": [
+      "O botão \"Testar Beta\", no pé da barra lateral, abre a nova interface do VintageLightbox, ainda em teste. Na primeira vez ela é preparada com o computador parado, e um aviso diz quando está pronta. O \"Voltar ao VintageLightbox\" traz esta de volta a qualquer hora.",
+      "Na nova interface, a Projeção junta fotos de uma ou mais sessões num vídeo com cara de projetor de slides antigo. São quatro modelos de projetor, e o vídeo sai para TV, para Reels e Stories ou para o feed do Instagram.",
+      "Achou algo errado ou confuso na nova interface? Use o botão \"Relatar problema\" dela."
+    ],
+    "por_que_atualizar": "Para conhecer a nova interface e fazer vídeos para o Instagram com as fotos do estúdio."
+  },
+  {
     "versao": "0.1.207",
     "data": "2026-12-06",
     "titulo": "Computador novo com Fedora instala o app pronto, sem compilar.",
