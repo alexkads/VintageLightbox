@@ -24,11 +24,16 @@
 //!   ao lado do executável e sai de verdade (`segundo_plano::sair_agora`), para
 //!   soltar a trava do catálogo. Ele espera a trava (como a reabertura depois de
 //!   atualizar), e volta para cá quando o operador quiser.
-//! - **A Beta compila sob demanda**: sem o binário (ou de outra versão), o
-//!   "Testar agora" diz "Preparando…", e o `scripts/preparar-beta-ravenrs.*`
-//!   roda em segundo plano **só com o balcão parado** — se o operador volta, a
-//!   compilação para e recomeça na próxima parada. A atualização do app de
-//!   sempre não compila a Beta.
+//! - **A Beta fica pronta antes do clique** (#70; dono, 14/12/2026: *"preciso que
+//!   ao clicar no ícone … já esteja disponível para uso"*): sem o binário desta
+//!   versão, o `scripts/preparar-beta-ravenrs.*` roda sozinho, em silêncio e
+//!   **só com o balcão parado** — se o operador volta, a compilação para e
+//!   recomeça na próxima parada. Versão nova instalada, à espera do "Reabrir":
+//!   a Beta preparada já é a dela.
+//! - **O clique antes disso** começa na hora e vai até o fim, como o botão
+//!   "Atualizar": o operador escolheu a hora.
+//! - A atualização do app de sempre não compila a Beta, e as duas nunca compilam
+//!   juntas: o instalador troca a pasta do código que a Beta usa.
 
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -37,12 +42,14 @@ use std::time::Duration;
 
 use gpui_kit::{
     div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Global,
-    KeyDownEvent, WeakEntity, Window,
+    KeyDownEvent, SharedString, WeakEntity, Window,
 };
 use infrastructure::paths::AppPaths;
 use serde::{Deserialize, Serialize};
 
 use crate::app::Aplicativo;
+use crate::atualizacao::compilar::{self, Memoria};
+use crate::atualizacao::novidades::{jeito_desta_instalacao, JeitoDaInstalacao};
 use crate::estilo::{self, Toast};
 
 /// A versão do popup. Subir este número anuncia uma etapa nova da migração
@@ -62,9 +69,10 @@ pub const TITULO: &str = "Estamos migrando para o RavenRS";
 pub const TEXTO: &str = "O VintageLightbox está ganhando uma interface nova, feita com o RavenRS, a interface da casa. Ela está em Beta: teste quando quiser e volte a esta quando quiser. Achou algo errado, confuso ou tem uma sugestão? Use o botão Relatar problema da Beta. O VintageLightbox de sempre continua aqui, do mesmo jeito.";
 pub const CONFIRMACAO: &str = "O VintageLightbox de sempre vai fechar e a versão Beta vai abrir. Você volta quando quiser, pelo botão Voltar ao VintageLightbox.";
 pub const PREPARANDO: &str =
-    "Preparando a versão Beta. Pode seguir trabalhando: avisamos quando ela estiver pronta.";
-pub const PRONTA: &str =
-    "A versão Beta está pronta: abra em Configurações, Testar a interface RavenRS (Beta).";
+    "Preparando a versão Beta: na primeira vez pode levar meia hora. Pode seguir trabalhando, avisamos quando ela estiver pronta.";
+pub const DEPOIS_DA_ATUALIZACAO: &str =
+    "O VintageLightbox está se atualizando. A versão Beta se prepara em seguida, e avisamos quando ela estiver pronta.";
+pub const PRONTA: &str = "A versão Beta está pronta: clique em Testar Beta para abrir.";
 pub const FALHOU: &str = "Não foi possível preparar a versão Beta agora";
 pub const ITEM: &str = "Testar a interface RavenRS (Beta)";
 
@@ -146,8 +154,17 @@ fn buscar_a_chave() -> bool {
         .is_some_and(|t| chave_do_texto(&t))
 }
 
-/// O binário da Beta, ao lado do executável do app.
+/// A Beta no macOS, dentro de `~/.vintagelightbox`: um app dela, com nome e ícone.
+const APP_NO_MAC: &str = "beta/VintageLightbox Beta.app/Contents/MacOS/vintagelightbox-raven";
+
+/// O binário da Beta: ao lado do executável do app e, no macOS instalado, fora
+/// dele. Um arquivo a mais dentro do `.app` quebra o selo da assinatura do app
+/// de sempre (`codesign --verify`: "a sealed resource is missing or invalid"), e
+/// a atualização, que troca o `.app` inteiro, o apagaria (#70).
 pub fn binario_da_beta() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") && jeito_desta_instalacao() == JeitoDaInstalacao::Compilado {
+        return compilar::casa().map(|casa| casa.join(APP_NO_MAC));
+    }
     let pasta = std::env::current_exe().ok()?.parent()?.to_path_buf();
     let nome = if cfg!(windows) {
         "vintagelightbox-raven.exe"
@@ -159,7 +176,7 @@ pub fn binario_da_beta() -> Option<PathBuf> {
 
 /// A Beta está ao lado do app **e é da mesma versão** (cada atualização do app
 /// a deixa desatualizada, e ela recompila no próximo "Testar agora").
-fn beta_pronta() -> bool {
+fn beta_pronta(versao: &str) -> bool {
     let Some(binario) = binario_da_beta().filter(|b| b.exists()) else {
         return false;
     };
@@ -167,7 +184,7 @@ fn beta_pronta() -> bool {
         .arg("--versao")
         .output()
         .ok()
-        .is_some_and(|s| String::from_utf8_lossy(&s.stdout).trim() == env!("CARGO_PKG_VERSION"))
+        .is_some_and(|s| String::from_utf8_lossy(&s.stdout).trim() == versao)
 }
 
 /// O script da preparação, embutido: o balcão não tem o repositório ao lado.
@@ -182,13 +199,26 @@ const SCRIPT: (&str, &str) = (
     include_str!("../../../scripts/preparar-beta-ravenrs.ps1"),
 );
 
-/// Começa a preparação: o script num arquivo temporário, em segundo plano.
-fn comecar_a_preparacao() -> std::io::Result<Child> {
+/// O código que o instalador baixou tem a Beta? Um app instalado por pacote não
+/// tem esse código, e nele não há o que compilar.
+fn codigo_da_beta(casa: &Path) -> bool {
+    casa.join("fonte-gpui/crates/ui-ravenrs/Cargo.toml")
+        .exists()
+}
+
+/// Começa a preparação: o script num arquivo temporário, em segundo plano, com
+/// a saída no registro (um só, o da última tentativa).
+fn comecar_a_preparacao(casa: &Path, roteiro: &str, versao: &str) -> std::io::Result<Child> {
     let pasta = binario_da_beta()
         .and_then(|b| b.parent().map(Path::to_path_buf))
         .ok_or_else(|| std::io::Error::other("sem a pasta do app"))?;
-    let script = std::env::temp_dir().join(SCRIPT.0);
-    std::fs::write(&script, SCRIPT.1)?;
+    let registro = registro_da_preparacao(casa);
+    if let Some(pai) = registro.parent() {
+        std::fs::create_dir_all(pai)?;
+    }
+    let saida = std::fs::File::create(&registro)?;
+    let script = casa.join(SCRIPT.0);
+    std::fs::write(&script, roteiro)?;
     let mut comando = if cfg!(windows) {
         let mut c = std::process::Command::new("powershell");
         c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]);
@@ -201,9 +231,64 @@ fn comecar_a_preparacao() -> std::io::Result<Child> {
     };
     comando
         .arg(&pasta)
-        .env("VLB_VERSAO_DO_APP", env!("CARGO_PKG_VERSION"))
+        .env("VLB_CASA", casa)
+        .env("VLB_VERSAO_DO_APP", versao)
+        // Fechado o app, a compilação para com ele.
+        .env("VLB_PID_DO_APP", std::process::id().to_string())
         .stdin(std::process::Stdio::null())
-        .spawn()
+        .stderr(saida.try_clone()?)
+        .stdout(saida);
+    // Um grupo de processos só da preparação: é por ele que `encerrar` alcança
+    // o `cargo` e cada `rustc`.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        comando.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+        comando.creation_flags(0x0800_0000 | 0x0000_4000);
+    }
+    comando.spawn()
+}
+
+fn registro_da_preparacao(casa: &Path) -> PathBuf {
+    casa.join("registros").join("beta-ravenrs.log")
+}
+
+/// Para a preparação **e o que ela abriu**. Matar só o primeiro processo deixava
+/// o `cargo` órfão, comendo a máquina por cima do trabalho do balcão (#70).
+fn encerrar(filho: &mut Child) {
+    let pid = filho.id().to_string();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid])
+            .creation_flags(0x0800_0000)
+            .output();
+    }
+    #[cfg(not(windows))]
+    let _ = std::process::Command::new("kill")
+        .args(["-TERM", &format!("-{pid}")])
+        .output();
+    let _ = filho.kill();
+    let _ = filho.wait();
+}
+
+/// O que o operador lê quando a preparação que ele pediu não deu certo: os
+/// códigos de saída do `preparar-beta-ravenrs.*`.
+fn motivo_da_falha(codigo: Option<i32>) -> &'static str {
+    match codigo {
+        Some(3) => "faltam 10 GB livres no disco desta máquina",
+        Some(4) => "o código desta versão não está nesta máquina",
+        Some(5) => "a compilação não terminou",
+        Some(6) => "a Beta compilada não abriu",
+        Some(8) => "falta o Rust nesta máquina",
+        _ => "a preparação parou no meio",
+    }
 }
 
 /// Abre a Beta. Ela espera a trava do catálogo, que este app solta ao sair.
@@ -221,9 +306,9 @@ fn abrir_a_beta() -> std::io::Result<()> {
 pub enum Preparo {
     #[default]
     Nada,
-    /// Pedida: espera o balcão parar.
+    /// Na fila: espera o balcão parar, ou só a próxima volta se foi pedida.
     Esperando,
-    /// Compilando, com o balcão parado.
+    /// Compilando, com o balcão parado ou porque o operador pediu.
     Compilando(Child),
 }
 
@@ -243,7 +328,18 @@ pub struct BetaRavenrs {
     popup: bool,
     confirmando: bool,
     preparo: Preparo,
-    avisos: Vec<(&'static str, Toast)>,
+    /// O operador clicou e espera por ela: começa já, não para quando ele volta
+    /// ao trabalho, e o fim é avisado. A preparação automática é muda.
+    pedida: bool,
+    /// A versão que a Beta tem de ter: a deste app ou, depois de uma
+    /// atualização, a que está instalada à espera do "Reabrir".
+    versao: String,
+    /// `~/.vintagelightbox`. `None`: esta instalação não prepara a Beta
+    /// (desenvolvimento e testes).
+    casa: Option<PathBuf>,
+    /// O script da preparação ([`SCRIPT`]; nos testes, um de mentira).
+    roteiro: &'static str,
+    avisos: Vec<(SharedString, Toast)>,
     /// O popup toma o foco ao abrir (o `Esc` é dele) e o devolve ao fechar
     /// (`crate::modal`): sem isso, os atalhos da tela morreriam até o próximo clique.
     foco: FocusHandle,
@@ -260,7 +356,11 @@ impl BetaRavenrs {
     /// Monta a Beta da raiz e começa a ler a chave e o binário.
     pub fn nova(raiz: WeakEntity<Aplicativo>, cx: &mut App) -> Entity<Self> {
         let interface = caminho_da_interface(&AppPaths::catalog_root());
-        Self::com_interface(raiz, interface, cx)
+        let beta = Self::com_interface(raiz, interface, cx);
+        if jeito_desta_instalacao() == JeitoDaInstalacao::Compilado {
+            beta.update(cx, |beta, _| beta.casa = compilar::casa());
+        }
+        beta
     }
 
     pub fn com_interface(
@@ -274,7 +374,7 @@ impl BetaRavenrs {
                 let envia = recados.0.clone();
                 std::thread::spawn(move || {
                     let _ = envia.send(Recado::Chave(buscar_a_chave()));
-                    let _ = envia.send(Recado::Pronta(beta_pronta()));
+                    let _ = envia.send(Recado::Pronta(beta_pronta(env!("CARGO_PKG_VERSION"))));
                 });
             }
             let mut beta = Self {
@@ -285,6 +385,10 @@ impl BetaRavenrs {
                 popup: false,
                 confirmando: false,
                 preparo: Preparo::Nada,
+                pedida: false,
+                versao: env!("CARGO_PKG_VERSION").into(),
+                casa: None,
+                roteiro: SCRIPT.1,
                 avisos: Vec::new(),
                 foco: cx.focus_handle(),
                 devolver: crate::modal::DevolverFoco::default(),
@@ -330,6 +434,11 @@ impl BetaRavenrs {
         &self.preparo
     }
 
+    /// O operador clicou e a Beta ainda está sendo preparada? (O rótulo do botão.)
+    pub fn preparando_a_pedido(&self) -> bool {
+        self.pedida
+    }
+
     /// Uma volta: os recados da thread, e a preparação contra o balcão.
     fn passo(&mut self, cx: &mut Context<Self>) {
         let mut mudou = false;
@@ -337,71 +446,186 @@ impl BetaRavenrs {
             mudou = true;
             match recado {
                 Recado::Chave(ativa) => self.ativa = Some(ativa),
-                Recado::Pronta(pronta) => self.pronta = Some(pronta),
+                Recado::Pronta(pronta) => self.conferida(pronta),
             }
         }
-        let parado = self
-            .raiz
-            .upgrade()
-            .is_some_and(|raiz| raiz.read(cx).balcao_parado(cx));
+        let (parado, instalada) = match self.raiz.upgrade() {
+            Some(raiz) => {
+                let raiz = raiz.read(cx);
+                (raiz.balcao_parado(cx), raiz.versao_instalada_a_espera())
+            }
+            None => (false, None),
+        };
+        if let Some(versao) = instalada {
+            self.mudou_de_versao(versao);
+        }
         mudou |= self.preparar(parado);
         if mudou {
             cx.notify();
         }
     }
 
-    /// A compilação só anda com o balcão parado; o operador que volta a
-    /// interrompe, e ela recomeça na próxima parada.
+    /// A conferência do binário voltou. Quem clicou antes dela tem a resposta agora.
+    fn conferida(&mut self, pronta: bool) {
+        self.pronta = Some(pronta);
+        if self.pedida {
+            if pronta {
+                self.pedida = false;
+                self.preparo = Preparo::Nada;
+                self.confirmando = true;
+            } else {
+                self.avisar_que_prepara();
+            }
+        }
+    }
+
+    /// A atualização instalou outra versão: a Beta que serve é a dela.
+    fn mudou_de_versao(&mut self, versao: String) {
+        if versao != self.versao {
+            eprintln!("🧪 [Beta] a {versao} está instalada: a Beta a preparar é a dela");
+            self.versao = versao;
+            self.pronta = Some(false);
+            if let Preparo::Compilando(filho) = &mut self.preparo {
+                encerrar(filho);
+                self.preparo = Preparo::Esperando;
+            }
+        }
+    }
+
+    fn memoria(casa: &Path) -> PathBuf {
+        casa.join("beta-ravenrs.json")
+    }
+
+    /// Cabe preparar sem ninguém ter pedido? Com a chave do dono ligada, a Beta
+    /// faltando, o código dela nesta máquina e sem uma falha recente desta versão.
+    fn cabe_sozinha(&self) -> bool {
+        let Some(casa) = &self.casa else {
+            return false;
+        };
+        if !self.ativa() || self.pronta != Some(false) || !codigo_da_beta(casa) {
+            return false;
+        }
+        let memoria = compilar::ler_memoria(&Self::memoria(casa));
+        let falhou_ha_pouco = memoria.falhou.as_deref() == Some(self.versao.as_str())
+            && memoria.quando.is_some_and(|quando| {
+                compilar::agora().saturating_sub(quando)
+                    < compilar::ESPERA_DEPOIS_DE_FALHAR.as_secs()
+            });
+        !falhou_ha_pouco
+    }
+
+    /// O instalador está no ar? Ele troca a pasta do código que a Beta compila.
+    fn atualizando(&self) -> bool {
+        self.casa.as_ref().is_some_and(|casa| {
+            compilar::ocupado(&casa.join("atualizando.trava"), compilar::agora())
+        })
+    }
+
+    /// A preparação automática só anda com o balcão parado; o operador que volta
+    /// a interrompe, e ela recomeça na próxima parada. A pedida começa já e vai
+    /// até o fim. Nenhuma das duas anda junto com a atualização do app.
     fn preparar(&mut self, parado: bool) -> bool {
+        let liberada = (parado || self.pedida) && self.pronta == Some(false);
         match std::mem::take(&mut self.preparo) {
-            Preparo::Nada => false,
-            Preparo::Esperando if parado => {
-                match comecar_a_preparacao() {
-                    Ok(filho) => {
-                        eprintln!("🧪 [Beta] balcão parado: preparando a Beta");
-                        self.preparo = Preparo::Compilando(filho);
-                    }
-                    Err(erro) => {
-                        eprintln!("⚠️ [Beta] a preparação não começou: {erro}");
-                        self.avisos.push((FALHOU, Toast::Erro));
-                    }
+            Preparo::Nada => {
+                if parado && self.cabe_sozinha() {
+                    self.preparo = Preparo::Esperando;
                 }
+                false
+            }
+            Preparo::Esperando if liberada && !self.atualizando() => {
+                self.comecar();
                 true
             }
             Preparo::Esperando => {
                 self.preparo = Preparo::Esperando;
                 false
             }
-            Preparo::Compilando(mut filho) if !parado => {
-                eprintln!("🧪 [Beta] o balcão voltou ao trabalho: a preparação para");
-                let _ = filho.kill();
-                let _ = filho.wait();
-                self.preparo = Preparo::Esperando;
-                true
-            }
             Preparo::Compilando(mut filho) => match filho.try_wait() {
+                Ok(None) if !liberada || self.atualizando() => {
+                    eprintln!("🧪 [Beta] a máquina é do balcão ou da atualização: parou");
+                    encerrar(&mut filho);
+                    self.preparo = Preparo::Esperando;
+                    true
+                }
                 Ok(None) => {
                     self.preparo = Preparo::Compilando(filho);
                     false
                 }
                 Ok(Some(saida)) if saida.success() => {
-                    eprintln!("✅ [Beta] pronta");
-                    self.pronta = Some(true);
-                    self.avisos.push((PRONTA, Toast::Sucesso));
+                    self.terminou();
                     true
                 }
                 Ok(Some(saida)) => {
-                    eprintln!("⚠️ [Beta] a preparação falhou ({saida})");
-                    self.avisos.push((FALHOU, Toast::Erro));
+                    self.falhou(motivo_da_falha(saida.code()));
                     true
                 }
                 Err(erro) => {
                     eprintln!("⚠️ [Beta] a preparação sumiu: {erro}");
-                    self.avisos.push((FALHOU, Toast::Erro));
+                    self.falhou(motivo_da_falha(None));
                     true
                 }
             },
         }
+    }
+
+    fn comecar(&mut self) {
+        let Some(casa) = self.casa.clone() else {
+            return self.falhou("esta instalação não compila a Beta");
+        };
+        match comecar_a_preparacao(&casa, self.roteiro, &self.versao) {
+            Ok(filho) => {
+                eprintln!("🧪 [Beta] preparando a Beta {}", self.versao);
+                self.preparo = Preparo::Compilando(filho);
+            }
+            Err(erro) => {
+                eprintln!("⚠️ [Beta] a preparação não começou: {erro}");
+                self.falhou("a preparação não começou");
+            }
+        }
+    }
+
+    fn terminou(&mut self) {
+        eprintln!("✅ [Beta] pronta");
+        self.pronta = Some(true);
+        if let Some(casa) = &self.casa {
+            compilar::guardar_memoria(&Self::memoria(casa), &Memoria::default());
+        }
+        if std::mem::take(&mut self.pedida) {
+            self.avisos.push((PRONTA.into(), Toast::Sucesso));
+        }
+    }
+
+    /// A falha fica no registro e no painel de ocorrências; na tela, só para quem
+    /// pediu. Sozinha, a mesma versão só é tentada de novo em 24 h.
+    fn falhou(&mut self, motivo: &str) {
+        eprintln!("⚠️ [Beta] a preparação da {} falhou: {motivo}", self.versao);
+        crate::telemetria::erro(
+            "ravenrs-beta/preparo",
+            &format!("a Beta {} não ficou pronta: {motivo}", self.versao),
+        );
+        if let Some(casa) = &self.casa {
+            compilar::guardar_memoria(
+                &Self::memoria(casa),
+                &Memoria {
+                    falhou: Some(self.versao.clone()),
+                    quando: Some(compilar::agora()),
+                },
+            );
+        }
+        if std::mem::take(&mut self.pedida) {
+            self.avisos
+                .push((format!("{FALHOU}: {motivo}.").into(), Toast::Erro));
+        }
+    }
+
+    fn avisar_que_prepara(&mut self) {
+        let texto = if self.atualizando() {
+            DEPOIS_DA_ATUALIZACAO
+        } else {
+            PREPARANDO
+        };
+        self.avisos.push((texto.into(), Toast::Alerta));
     }
 
     /// O popup cabe agora? Uma vez só, com a chave ligada, e só depois de a
@@ -447,7 +671,12 @@ impl BetaRavenrs {
             if matches!(self.preparo, Preparo::Nada) {
                 self.preparo = Preparo::Esperando;
             }
-            self.avisos.push((PREPARANDO, Toast::Alerta));
+            self.pedida = true;
+            // Ainda conferindo o binário (a abertura do app): a resposta vem já,
+            // em `conferida`.
+            if self.pronta.is_some() {
+                self.avisar_que_prepara();
+            }
         }
         cx.notify();
     }
@@ -469,7 +698,7 @@ impl BetaRavenrs {
             Err(erro) => {
                 eprintln!("⚠️ [Beta] a Beta não abriu: {erro}");
                 self.pronta = Some(false);
-                self.avisos.push((FALHOU, Toast::Erro));
+                self.avisos.push((FALHOU.into(), Toast::Erro));
                 cx.notify();
             }
         }
@@ -587,7 +816,7 @@ pub fn ligada(cx: &App) -> bool {
 }
 
 /// O botão da barra lateral (#66): a mesma ida das Configurações, com a confirmação de sempre. Com a
-/// Beta ainda não preparada, ela se prepara com o balcão parado.
+/// Beta ainda não preparada, o clique a prepara na hora (#70).
 pub fn pedir(cx: &mut App) {
     if let Some(beta) = cx.try_global::<BetaGlobal>().map(|g| g.0.clone()) {
         let _ = beta.update(cx, |beta, cx| beta.testar_agora(cx));
@@ -596,6 +825,21 @@ pub fn pedir(cx: &mut App) {
 
 /// O texto do botão da barra lateral: o espelho do "Voltar ao VintageLightbox" da Beta.
 pub const NA_BARRA: &str = "Testar Beta";
+/// O mesmo botão enquanto a preparação que o operador pediu não termina (#70).
+pub const NA_BARRA_PREPARANDO: &str = "Preparando Beta…";
+
+/// O rótulo do botão agora.
+fn rotulo_da_barra(cx: &App) -> &'static str {
+    let preparando = cx
+        .try_global::<BetaGlobal>()
+        .and_then(|g| g.0.upgrade())
+        .is_some_and(|beta| beta.read(cx).preparando_a_pedido());
+    if preparando {
+        NA_BARRA_PREPARANDO
+    } else {
+        NA_BARRA
+    }
+}
 
 /// O botão do pé da barra lateral (#66), logo acima da conta, no mesmo lugar em que a Beta tem
 /// o "Voltar ao VintageLightbox". Com a barra recolhida, só o ícone.
@@ -604,6 +848,7 @@ pub const NA_BARRA: &str = "Testar Beta";
 /// qualquer momento"*): não depende da chave do `main` nem de rede. A chave só decide o popup
 /// de anúncio.
 pub fn botao_da_barra(barra_aberta: bool, cx: &App) -> Option<AnyElement> {
+    let rotulo = rotulo_da_barra(cx);
     if !barra_aberta {
         // Recolhida: um quadrado de 32 px com o ícone, como o retrato da conta logo abaixo.
         let tema = gpui_kit::component::ActiveTheme::theme(cx);
@@ -621,8 +866,8 @@ pub fn botao_da_barra(barra_aberta: bool, cx: &App) -> Option<AnyElement> {
                     .size(px(16.))
                     .text_color(apagado),
             )
-            .tooltip(|window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(NA_BARRA).build(window, cx)
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(rotulo).build(window, cx)
             })
             .on_click(|_, _, cx| pedir(cx));
         return Some(div().pb(px(8.)).child(quadrado).into_any_element());
@@ -633,7 +878,7 @@ pub fn botao_da_barra(barra_aberta: bool, cx: &App) -> Option<AnyElement> {
         ))
         .tooltip("Abrir a interface nova (Beta). Você volta quando quiser.")
         .w_full()
-        .child(NA_BARRA)
+        .child(rotulo)
         .on_click(|_, _, cx| pedir(cx));
     Some(div().w_full().pb(px(8.)).child(botao).into_any_element())
 }
@@ -788,20 +1033,243 @@ mod testes {
         assert!(!beta.read_with(cx, |b, _| b.confirmando()));
     }
 
-    /// Sem a Beta preparada, "Testar agora" só pede a preparação, que espera o
-    /// balcão parar — e o operador segue aqui.
+    /// Sem a Beta preparada, "Testar agora" a pede na hora — e o operador segue aqui.
     #[gpui_kit::test]
-    fn sem_a_beta_pronta_prepara_com_o_balcao_parado(cx: &mut TestAppContext) {
+    fn sem_a_beta_pronta_o_clique_prepara_na_hora(cx: &mut TestAppContext) {
         let (beta, _pasta) = montar(cx, true, false);
         beta.update(cx, |b, cx| b.testar_agora(cx));
         beta.read_with(cx, |b, _| {
             assert!(!b.confirmando());
             assert!(matches!(b.preparo(), Preparo::Esperando));
-            assert_eq!(b.avisos, vec![(PREPARANDO, Toast::Alerta)]);
+            assert_eq!(b.avisos, vec![(PREPARANDO.into(), Toast::Alerta)]);
         });
-        // O balcão não está parado: a preparação não começa.
-        beta.update(cx, |b, _| assert!(!b.preparar(false)));
+        assert_eq!(cx.update(|cx| rotulo_da_barra(cx)), NA_BARRA_PREPARANDO);
+    }
+
+    // ── 🧪 A preparação, com um script de mentira e processos de verdade (#70) ──
+
+    /// Uma casa com o código da Beta, e o script dado no lugar do de verdade.
+    #[cfg(unix)]
+    fn com_casa(
+        beta: &Entity<BetaRavenrs>,
+        roteiro: &'static str,
+        cx: &mut TestAppContext,
+    ) -> tempfile::TempDir {
+        let casa = tempfile::tempdir().unwrap();
+        let crate_da_beta = casa.path().join("fonte-gpui/crates/ui-ravenrs");
+        std::fs::create_dir_all(&crate_da_beta).unwrap();
+        std::fs::write(crate_da_beta.join("Cargo.toml"), "").unwrap();
+        beta.update(cx, |b, _| {
+            b.casa = Some(casa.path().to_path_buf());
+            b.roteiro = roteiro;
+        });
+        casa
+    }
+
+    /// Anda até a preparação sair do ar (ou estourar 10 s).
+    #[cfg(unix)]
+    fn ate_terminar(beta: &Entity<BetaRavenrs>, parado: bool, cx: &mut TestAppContext) {
+        for _ in 0..200 {
+            beta.update(cx, |b, _| b.preparar(parado));
+            if beta.read_with(cx, |b, _| matches!(b.preparo(), Preparo::Nada)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("a preparação não terminou");
+    }
+
+    #[cfg(unix)]
+    fn vivo(pid: &str) -> bool {
+        std::process::Command::new("kill")
+            .args(["-0", pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    /// Espera o arquivo ter conteúdo e o devolve.
+    #[cfg(unix)]
+    fn esperar_o_arquivo(arquivo: &Path) -> String {
+        for _ in 0..200 {
+            if let Ok(texto) = std::fs::read_to_string(arquivo) {
+                if texto.ends_with('\n') {
+                    return texto.trim().to_string();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("{} não apareceu", arquivo.display());
+    }
+
+    /// 🔑 Ninguém clicou: com o balcão parado, a Beta se prepara em silêncio, e o
+    /// primeiro clique já abre a confirmação.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn a_beta_fica_pronta_antes_do_clique(cx: &mut TestAppContext) {
+        let (beta, _pasta) = montar(cx, true, false);
+        let casa = com_casa(&beta, "echo \"versao=$VLB_VERSAO_DO_APP\"", cx);
+        // Com o operador trabalhando, nada começa.
+        beta.update(cx, |b, _| b.preparar(false));
+        assert!(beta.read_with(cx, |b, _| matches!(b.preparo(), Preparo::Nada)));
+        beta.update(cx, |b, _| b.preparar(true));
+        ate_terminar(&beta, true, cx);
+        beta.update(cx, |b, cx| {
+            assert!(b.avisos.is_empty(), "a preparação automática é muda");
+            b.testar_agora(cx);
+            assert!(b.confirmando(), "o clique abre na hora");
+        });
+        let registro = std::fs::read_to_string(registro_da_preparacao(casa.path())).unwrap();
+        assert_eq!(
+            registro.trim(),
+            concat!("versao=", env!("CARGO_PKG_VERSION"))
+        );
+    }
+
+    /// Nada se prepara sozinho com a chave desligada, sem o código da Beta nesta
+    /// máquina ou com ela já pronta. O clique, com a chave desligada, prepara.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn sozinha_so_quando_cabe(cx: &mut TestAppContext) {
+        let (desligada, _p1) = montar(cx, false, false);
+        let _casa = com_casa(&desligada, "exit 0", cx);
+        assert!(!desligada.read_with(cx, |b, _| b.cabe_sozinha()));
+        desligada.update(cx, |b, cx| b.testar_agora(cx));
+        ate_terminar(&desligada, false, cx);
+        assert_eq!(desligada.read_with(cx, |b, _| b.pronta), Some(true));
+
+        let (sem_codigo, _p2) = montar(cx, true, false);
+        let casa = com_casa(&sem_codigo, "exit 0", cx);
+        assert!(sem_codigo.read_with(cx, |b, _| b.cabe_sozinha()));
+        std::fs::remove_dir_all(casa.path().join("fonte-gpui")).unwrap();
+        assert!(!sem_codigo.read_with(cx, |b, _| b.cabe_sozinha()));
+
+        let (pronta, _p3) = montar(cx, true, true);
+        let _casa = com_casa(&pronta, "exit 0", cx);
+        assert!(!pronta.read_with(cx, |b, _| b.cabe_sozinha()));
+    }
+
+    /// 🚨 O operador volta no meio da automática: o que o script abriu morre
+    /// junto com ele, e a preparação espera a próxima parada.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn o_balcao_que_volta_para_a_compilacao_inteira(cx: &mut TestAppContext) {
+        let (beta, _pasta) = montar(cx, true, false);
+        // O neto (o `cargo` do caso real) anota o pid dele.
+        let casa = com_casa(&beta, "sleep 60 &\necho $! > \"$VLB_CASA/neto\"\nwait", cx);
+        beta.update(cx, |b, _| {
+            b.preparar(true);
+            b.preparar(true);
+        });
+        let neto = esperar_o_arquivo(&casa.path().join("neto"));
+        assert!(vivo(&neto));
+        beta.update(cx, |b, _| b.preparar(false));
         assert!(beta.read_with(cx, |b, _| matches!(b.preparo(), Preparo::Esperando)));
+        for _ in 0..100 {
+            if !vivo(&neto) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!vivo(&neto), "o `cargo` não pode ficar órfão");
+    }
+
+    /// A pedida não para quando o operador mexe, e o fim é avisado.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn a_pedida_vai_ate_o_fim(cx: &mut TestAppContext) {
+        let (beta, _pasta) = montar(cx, true, false);
+        let _casa = com_casa(&beta, "sleep 0.3", cx);
+        beta.update(cx, |b, cx| b.testar_agora(cx));
+        ate_terminar(&beta, false, cx);
+        beta.read_with(cx, |b, _| {
+            assert_eq!(b.avisos.last(), Some(&(PRONTA.into(), Toast::Sucesso)));
+            assert!(!b.preparando_a_pedido());
+        });
+        assert_eq!(cx.update(|cx| rotulo_da_barra(cx)), NA_BARRA);
+    }
+
+    /// Nunca junto com a atualização: o instalador troca o código que a Beta usa.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn a_atualizacao_vem_antes(cx: &mut TestAppContext) {
+        let (beta, _pasta) = montar(cx, true, false);
+        let casa = com_casa(&beta, "exit 0", cx);
+        let trava = casa.path().join("atualizando.trava");
+        std::fs::write(&trava, compilar::agora().to_string()).unwrap();
+        beta.update(cx, |b, cx| {
+            b.testar_agora(cx);
+            assert_eq!(
+                b.avisos,
+                vec![(DEPOIS_DA_ATUALIZACAO.into(), Toast::Alerta)]
+            );
+            b.preparar(true);
+            assert!(matches!(b.preparo(), Preparo::Esperando));
+        });
+        std::fs::remove_file(&trava).unwrap();
+        ate_terminar(&beta, false, cx);
+        assert_eq!(beta.read_with(cx, |b, _| b.pronta), Some(true));
+    }
+
+    /// Versão nova instalada, à espera do "Reabrir": a Beta preparada é a dela.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn depois_de_atualizar_prepara_a_da_versao_nova(cx: &mut TestAppContext) {
+        let (beta, _pasta) = montar(cx, true, true);
+        let casa = com_casa(&beta, "echo \"$VLB_VERSAO_DO_APP\"", cx);
+        beta.update(cx, |b, _| {
+            b.mudou_de_versao("9.9.9".into());
+            b.preparar(true);
+        });
+        ate_terminar(&beta, true, cx);
+        let registro = std::fs::read_to_string(registro_da_preparacao(casa.path())).unwrap();
+        assert_eq!(registro.trim(), "9.9.9");
+        // A mesma notícia de novo não refaz nada.
+        beta.update(cx, |b, _| b.mudou_de_versao("9.9.9".into()));
+        assert_eq!(beta.read_with(cx, |b, _| b.pronta), Some(true));
+    }
+
+    /// A falha automática é muda e espera 24 h; o clique tenta de novo e diz por quê.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn a_falha_se_explica_so_a_quem_pediu(cx: &mut TestAppContext) {
+        let (beta, _pasta) = montar(cx, true, false);
+        let _casa = com_casa(&beta, "exit 3", cx);
+        beta.update(cx, |b, _| b.preparar(true));
+        ate_terminar(&beta, true, cx);
+        beta.update(cx, |b, cx| {
+            assert!(b.avisos.is_empty());
+            assert!(!b.cabe_sozinha(), "a mesma versão espera 24 h");
+            b.testar_agora(cx);
+            b.avisos.clear();
+        });
+        ate_terminar(&beta, false, cx);
+        beta.read_with(cx, |b, _| {
+            let texto = format!("{FALHOU}: faltam 10 GB livres no disco desta máquina.");
+            assert_eq!(b.avisos, vec![(texto.into(), Toast::Erro)]);
+        });
+    }
+
+    /// O clique na abertura, antes de a conferência do binário voltar: pronta,
+    /// abre a confirmação; faltando, prepara.
+    #[gpui_kit::test]
+    fn o_clique_antes_da_conferencia_espera_por_ela(cx: &mut TestAppContext) {
+        for pronta in [true, false] {
+            let (beta, _pasta) = montar(cx, true, pronta);
+            beta.update(cx, |b, cx| {
+                b.pronta = None;
+                b.testar_agora(cx);
+                assert!(b.avisos.is_empty() && !b.confirmando());
+                b.preparar(true);
+                assert!(
+                    matches!(b.preparo(), Preparo::Esperando),
+                    "não começa às cegas"
+                );
+                b.conferida(pronta);
+                assert_eq!(b.confirmando(), pronta);
+                assert_eq!(b.avisos.is_empty(), pronta);
+            });
+        }
     }
 
     /// A chave do dono no repositório liga a Beta (é o que o `main` vai servir).

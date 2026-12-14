@@ -341,10 +341,11 @@ ou pelas Configurações, e volta quando quiser. O roteiro, as regras e como vol
   PR e cartão no RCB), e a Beta sobe o `rev`.
 - **RCB sem adaptação:** nenhuma cor, medida ou componente próprio no `ui-ravenrs`.
 - **O lançamento do gpui-kit não depende dela:** o instalador, a atualização e o `make producao`
-  seguem só com o `ui-gpui`. A Beta compila no balcão sob demanda (`scripts/preparar-beta-ravenrs.*`),
-  com o balcão parado.
+  seguem só com o `ui-gpui`. A Beta se prepara no balcão (`scripts/preparar-beta-ravenrs.*`), sozinha
+  e com ele parado, para já estar pronta no clique (#70).
 - **Sempre à mão:** o botão "Testar Beta" no pé da barra lateral e o item das Configurações aparecem
-  sempre (#66). A chave do dono (`docs/beta-ravenrs.json` do `main`) decide só o popup de anúncio.
+  sempre (#66). A chave do dono (`docs/beta-ravenrs.json` do `main`) decide o popup de
+  anúncio e a preparação automática.
 
 ## 🎙️ Avisos falados: vozes gravadas (skill `vozes-gravadas`)
 
