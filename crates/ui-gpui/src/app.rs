@@ -1962,6 +1962,15 @@ impl Aplicativo {
             && agora.saturating_duration_since(self.ultima_atividade) >= BALCAO_PARADO
     }
 
+    /// A versão que a atualização já instalou e que espera o "Reabrir": é a
+    /// Beta dela que se prepara (#70).
+    pub(crate) fn versao_instalada_a_espera(&self) -> Option<String> {
+        match &self.atualizacao.aviso {
+            Some(Aviso::Instalada(versao)) => Some(versao.clone()),
+            _ => None,
+        }
+    }
+
     /// 🧑‍💼 A vigia da compilação automática, uma vez por segundo
     /// (`ouvir_os_anuncios`): começa quando o balcão para, e interrompe quando
     /// ele volta ao trabalho. A compilação pedida no botão segue até o fim — o

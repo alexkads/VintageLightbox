@@ -62,19 +62,44 @@ lado da captura do app de hoje.
 
   Os dois aparecem sempre, sem depender de chave nem de rede.
 - **A chave do dono** é o [`docs/beta-ravenrs.json`](beta-ravenrs.json) do `main`
-  (`{"ativa": true}`), lido em segundo plano, e só decide o **popup de anúncio**. Com
-  `ativa: false`, sem o arquivo ou sem rede, o popup não aparece. Desligar não pede versão nova. Em
+  (`{"ativa": true}`), lido em segundo plano, e decide o **popup de anúncio** e a **preparação
+  automática** (#70). Com `ativa: false`, sem o arquivo ou sem rede, nenhum dos dois acontece; o
+  botão e o item continuam, e o clique prepara a Beta. Desligar não pede versão nova. Em
   desenvolvimento, `VLB_BETA_RAVENRS=1` liga sem ler o `main`.
 
 ### A ida
 
-- **"Testar agora"** confirma com um texto fixo, abre o `vintagelightbox-raven` que está ao lado do
-  executável (passando `VLB_APP_DE_SEMPRE` com o caminho do app) e sai de verdade
+- **"Testar agora"** confirma com um texto fixo, abre o `vintagelightbox-raven` (passando `VLB_APP_DE_SEMPRE` com o caminho do app) e sai de verdade
   (`segundo_plano::sair_agora`), sem ir para a bandeja, para soltar a trava do catálogo.
-- **Beta não preparada** (primeira vez, ou de outra versão depois de uma atualização): o toast diz
-  "Preparando a versão Beta…", e o `scripts/preparar-beta-ravenrs.sh` (`.ps1` no Windows), embutido
-  no app, roda **só com o balcão parado** (10 min sem tecla nem clique, regra da 0.1.173). Se o
-  operador volta a trabalhar, a compilação para e recomeça na próxima parada. Pronta, um toast avisa.
+- **A Beta fica pronta antes do clique** (#70; dono, 14/12/2026: *"preciso que ao clicar no ícone
+  … já esteja disponível para uso"*). Sem a Beta desta versão ao lado do app, o
+  `scripts/preparar-beta-ravenrs.sh` (`.ps1` no Windows), embutido no app, roda sozinho e em
+  silêncio:
+  - **só com o balcão parado** (10 min sem tecla nem clique, regra da 0.1.173). Se o operador volta,
+    o `cargo` e os `rustc` param, e ela recomeça na próxima parada;
+  - **depois de uma atualização**, com a versão nova à espera do "Reabrir", a Beta preparada já é a
+    da versão nova;
+  - **com a chave do dono ligada** (`docs/beta-ravenrs.json`) e num app instalado pelo script de
+    compilação. O app de pacote não tem o código da Beta, e nele ela não se prepara.
+- **O clique antes disso** começa a preparação na hora e vai até o fim, como o botão "Atualizar". O
+  botão passa a dizer "Preparando Beta…", e um toast avisa quando ficar pronta.
+- **Onde fica:** ao lado do app no Windows e no Linux. No macOS, em
+  `~/.vintagelightbox/beta/VintageLightbox Beta.app`: um arquivo a mais dentro do `.app` de sempre
+  quebra o selo da assinatura dele, e a atualização o apagaria.
+- **Quanto leva:** 26 min 44 s do zero no Mac do dono (14/12/2026, 4 compilações por vez). As
+  seguintes reaproveitam o que já foi compilado.
+- **Nunca junto com a atualização do app**: com o `atualizando.trava` no ar, a Beta espera (o
+  instalador troca a pasta `fonte-gpui`, que é a que ela compila).
+- **Se falhar:** a saída fica em `~/.vintagelightbox/registros/beta-ravenrs.log` (a da última
+  tentativa) e vira ocorrência com a origem `ravenrs-beta/preparo`. Só quem clicou vê o aviso, com o
+  motivo. Sozinha, a mesma versão é tentada de novo em 24 h (`~/.vintagelightbox/beta-ravenrs.json`).
+- ⚠️ **Teste o script com o ambiente do ícone, e não só do terminal.** Aberto pelo Finder, o app
+  recebe `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, sem o `cargo`. Até a 0.1.208 a Beta nunca ficava
+  pronta no macOS por isso:
+
+  ```bash
+  env -i HOME=$HOME PATH=/usr/bin:/bin:/usr/sbin:/sbin sh scripts/preparar-beta-ravenrs.sh /tmp/beta
+  ```
 - O script compila do código que o instalador já baixou (`~/.vintagelightbox/fonte-gpui`, o mesmo
   commit do app instalado), com `nice`, num `~/.vintagelightbox/target-beta` próprio. Com menos de
   10 GB livres ele não compila. Ele confere o `--versao` do binário novo antes de pô-lo ao lado do app.
@@ -203,4 +228,5 @@ de outro programa abre o diálogo de permissão do chaveiro.
 - **Desligar para todos, sem versão:** `{"ativa": false}` no `docs/beta-ravenrs.json` do `main`.
 - **Tirar a Beta do código:** apagar `crates/ui-ravenrs`, `crates/ui-gpui/src/beta_ravenrs.rs`, os
   scripts `preparar-beta-ravenrs.*`, a chave e as linhas que chamam o módulo. Nada mais depende dela.
-- **Num balcão:** apagar `~/.vintagelightbox/target-beta` e o `vintagelightbox-raven` ao lado do app.
+- **Num balcão:** apagar `~/.vintagelightbox/target-beta` e o `vintagelightbox-raven` ao lado do app
+  (no macOS, a pasta `~/.vintagelightbox/beta`).
