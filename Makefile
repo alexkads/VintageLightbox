@@ -47,7 +47,7 @@ else
 endif
 
 .DEFAULT_GOAL := ajuda
-.PHONY: ajuda sistema testar carga perfil e2e e2e-ciclo cobertura lint fmt rodar rodar-local medir icones \
+.PHONY: ajuda sistema testar carga perfil e2e e2e-ciclo cobertura lint fmt rodar rodar-release rodar-local medir icones \
         web biblioteca faxina
 
 # 🚨 **A ajuda tem duas implementacoes, e nao e frescura.** No Windows o `make`
