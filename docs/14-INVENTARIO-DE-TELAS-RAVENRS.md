@@ -33,6 +33,16 @@ antes da prancheta.
 | Caixa (`Caixa`) | `GabaritoCaixa` | 🟡 só a tela fechada; nenhum dos 8 diálogos, nem o flutuante, nem a tela cheia |
 | Chatbot (`Chatbot`) | `GabaritoChatbot` | 🟡 só a lista vazia; sem conversa, balões, mídia e diálogos |
 | Agendamentos (`Agenda`) | `GabaritoAgenda` | 🟡 só o mês; sem semana, dia, detalhe e lista de hoje |
+| Sessão aberta (`Sessao`), com `ImageGrid`, `DocumentTabs`, `Filmstrip` e o QR (`Barcode::qr`) | `GabaritoSessao` | ✅ estado com fotos; faltam carregando, vazia, subindo e arrastando |
+| Foto em foco (`SessaoFoco`): o painel da foto, com o Bot recolhido no pé | `GabaritoSessaoFoco` | ✅ |
+| Detalhes da sessão (`SessaoDetalhes`), `Popover` com `PropertyRow` | `GabaritoSessaoDetalhes` | ✅ |
+| Atendimento (`SessaoAtendimento`), `Sheet` à direita | `GabaritoSessaoAtendimento` | ✅ |
+| Dados do cliente (`SessaoCliente`) | `GabaritoSessaoCliente` | ✅ |
+| Importar fotos na sessão (`SessaoImportar`), `DropZone` | `GabaritoSessaoImportar` | ✅ o diálogo de entrada |
+| Nova sessão, etapa 3 (`NovaCliente`) e etapa 4 (`NovaAssociacoes`) | `GabaritoNovaCliente`, `GabaritoNovaAssociacoes` | ✅ |
+| Retenção (`Retencao`), `NumberField` e `Checkbox` | `GabaritoRetencao` | ✅ |
+| Gráficos (`Graficos`), `Dialog` com três `Chart` | `GabaritoGraficos` | ✅ |
+| Revelação, Enquadrar (`RevelacaoEnquadrar`), `CropOverlay` e `Protractor` | `GabaritoRevelacaoEnquadrar` | ✅ desenho; a foto ao vivo depende da #1342 e as guias da #1345 |
 | Todo o resto deste inventário | — | ⬜ falta |
 
 As lacunas que as pranchetas da fase 1 acharam (RavenRS#1002 a #1011) estão **todas fechadas**.
@@ -101,12 +111,12 @@ Base: `sessoes/detalhe.rs` (15 mil linhas), `detalhe/menu_da_tira.rs`, `atendime
 
 | Id | Tela / peça | Componentes do RCB | Estados | Lacunas e conferências |
 |---|---|---|---|---|
-| `Sessao` | Cabeçalho (cliente, contato, avisar, copiar link, lápis do título), barra de recortes, zoom, grade das fotos do site | `PageHeader`, `Button`, `Tabs`, `Slider`, `Grid`/`VirtualList`, `Card`, `Image`, `Rating`, `Badge`, `Dot`, `Icon` | carregando, vazia, foto apagada, foto subindo, importando, arrastando arquivos | ❓ grade virtual de 400+ fotos com seleção (`VirtualList` ou `Grid`) |
+| `Sessao` | Cabeçalho (cliente, contato, avisar, copiar link, lápis do título), barra de recortes, zoom, grade das fotos do site | `DocumentTabs`, `Toolbar`, `ButtonGroup`, `Select`, `ZoomControl`, `ImageGrid`, `Rating`, `Badge`, `Dot`, `Barcode`, `Kbd`, `Filmstrip`, `FloatingPanel` | carregando, vazia, foto apagada, foto subindo, importando, arrastando arquivos | ✅ `ImageGrid` (RavenRS#1340) |
 | `SessaoSelos` | Selos da célula: nota, etiqueta de cor, sinalizada, balcão, número do cliente | `Rating`, `Dot`, `Badge`, `OverlayBadge` | — | — |
 | `SessaoTira` | Modo tira (a mesma da Revelação) | `Filmstrip` | — | ver `RevelacaoTira` |
 | `SessaoMenu` | Botão direito na grade e na tira | `ContextMenu` | uma, várias, comprada | — |
 | `SessaoEnvio` | Importar fotos (levadas × à venda), a mesma janela da nova sessão | `Dialog`, `SegmentedControl`, `FileBrowser`, `DropZone`, `ProgressBar` | — | — |
-| `SessaoDetalhes` | Detalhes da galeria (validade, faixas, avisos, links) | `Sheet`, `PropertyRow`, `Collapse` | — | — |
+| `SessaoDetalhes` | Detalhes da galeria (validade, faixas, avisos, links) | `Popover`, `PropertyRow`, `Link` | — | — |
 | `SessaoAtendimento` | Gaveta do atendimento (o que o bot gravou, associações, como conheceu, revelação padrão) | `Sheet`, `Card`, `LookupField`, `ToggleGroup`, `Grid` de `Image` | recusado pelo site | — |
 | `SessaoCliente` | Editar dados do cliente | `Dialog`, `FormLayout`, `TextField`, `MaskedField` | — | — |
 | `SessaoLocal` | Corrigir o local (Estúdio/Externo) e o aviso das vendas movidas | `Dialog`, `RadioGroup`, `Alert` | — | — |
@@ -253,8 +263,8 @@ escolhido (`ChildWindow` e a lista de monitores do `ravenrs-platform-native`), h
 
 | Issue | Lacuna | Telas | Fase |
 |---|---|---|---|
-| RavenRS#1340 | Grade de miniaturas virtual com seleção múltipla e teclado | `Sessao`, `NovaFotos`, `Importacao`, `Biblioteca` | 1A, 2 |
-| RavenRS#1341 | `DocumentTabs` com cor por aba | `Guias` | 0 |
+| RavenRS#1340 | Grade de miniaturas virtual com seleção múltipla e teclado: o `ImageGrid` (PR RavenRS#1352, a camada; a vitrine em PR à parte) | `Sessao`, `NovaFotos`, `Importacao`, `Biblioteca` | 1A, 2 |
+| RavenRS#1341 | `DocumentTabs` com cor por aba: a faixa de cor e o menu do app **já existem** (`DocumentTab::color`, `DocumentTabs::menu`); falta o nome falado da cor e a história no RCB | `Guias` | 0 |
 | RavenRS#629 (já existia) | `Chat` com participantes (cliente, bot, atendente), lado de quem é "eu" e recibos | `ChatbotConversa` | 1E |
 | RavenRS#1342 | `ImageData` em BGRA ou textura compartilhada para a prévia ao vivo | `Revelacao`, `Editor` | 3, 4 |
 | RavenRS#1343 | Pincel sobre a foto: cursor com tamanho e pena, máscara à vista | `RevelacaoLocal`, `EditorFerramentas` | 3, 4 |
