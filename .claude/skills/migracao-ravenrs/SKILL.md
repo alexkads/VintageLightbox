@@ -58,13 +58,42 @@ git show origin/master:docs/design-system/export/project/components/<Componente>
 
 ## Portão 2: código só com o desenho completo
 
-Uma fase só vira código quando **todas** as pranchetas das telas dela, no inventário, estão
-**[pronta]** no canvas, **com o ok do dono** no chat, e as lacunas delas estão fechadas no RavenRS.
-"Todas" inclui diálogos, gavetas, menus e estados (vazio, carregando, erro, sem rede), não só a tela
-principal: prancheta [rasa] fecha o portão.
+Uma tela só vira código quando a prancheta dela, e as dos diálogos, gavetas, menus e estados dela
+(vazio, carregando, erro, sem rede), estão **[pronta]** no canvas, e quando as lacunas dela estão
+fechadas no RavenRS e o `rev` da Beta já as tem. Prancheta [rasa] fecha o portão. O dono vê as
+pranchetas pelo link no PR e no relatório; o portão **não** espera o ok dele (ver "Autonomia").
 
-Hoje (16/12/2026) nenhuma fase da 1A em diante passa: Caixa, Chatbot e Agendamentos estão [rasa], e
-o resto está [a desenhar].
+Hoje (16/12/2026) nenhuma tela da fase 1A em diante passa: Caixa, Chatbot e Agendamentos estão
+[rasa], o resto está [a desenhar], e as lacunas RavenRS#1340 a #1351 (mais a #629) estão abertas.
+
+## Autonomia: a migração anda sem o dono (dono, 16/12/2026)
+
+> *"essa migração está demorando muito e ela precisa de mais coordenação e ação"*, *"ela está muito
+> codependente de mim"*, *"é só migração […] a parte de back-end já está feita […] dá muito bem para
+> desenvolver por duas, três horas direto, sem depender de perguntar para mim. Porque os testes
+> end-to-end já estão prontos"*.
+
+- **Sem perguntar:** escolher a próxima lacuna ou tela pela ordem do `docs/14`, abrir issue (completa),
+  worktree, branch e PR, desenhar e publicar pranchetas, construir componentes no RavenRS, subir o
+  `rev` da Beta, escrever código da Beta que passou nos portões, rodar testes e e2e, corrigir o
+  que quebrar, e passar ao item seguinte da fila.
+- **Só com o dono:** juntar PR (ele aprova no chat), produção e versão do app, mudar a API ou as
+  camadas internas (regra 0), apagar o que não é desta sessão, decisão de produto que muda o que o
+  balcão faz (texto, fluxo ou regra diferente do app de hoje).
+- Dúvida que não trava: siga pela opção mais fiel ao app de hoje e registre no PR.
+- Ao parar (fim do tempo, PR aberto à espera de merge), deixe o relatório curto: o que andou, links
+  dos PRs e pranchetas, o que espera por ele.
+
+## A fila de trabalho
+
+Na ordem, sempre o primeiro item que não está bloqueado:
+
+1. **Lacunas do RavenRS**, na ordem das fases: #1340 (grade de miniaturas), #1341, #629, depois as
+   da Revelação (#1342 a #1346) e as da Edição (#1347 a #1351). No RavenRS segue-se o `CLAUDE.md`
+   de lá (issue, PR, cartão no RCB, `./scripts/check.sh`).
+2. **Pranchetas** que nenhuma lacuna aberta bloqueia, página por página, na ordem do `docs/14`.
+3. **Subir o `rev`** da Beta a cada lacuna juntada no `master` do RavenRS.
+4. **Código das telas** que passaram no Portão 2, fase por fase.
 
 ## Desenhar no canvas
 
@@ -100,8 +129,8 @@ o resto está [a desenhar].
    página); nenhuma prancheta por cima de outra; nunca tire nota ou prancheta de outra pessoa. Uma
    publicação por vez, com a `base_version` da anterior.
 6. **Situação:** mude para [pronta] na nota cinza da página e no `docs/14` (✅), no mesmo passo.
-7. **Mostre ao dono** com o link da prancheta (`<url>#artboard-<Id>`) e espere o ok antes de contar
-   a fase como desenhada.
+7. **Link da prancheta** (`<url>#artboard-<Id>`) no relatório e no PR da fase, para o dono ver
+   quando puder. Não espere o ok para seguir (ver "Autonomia").
 
 ### A ordem do desenho
 
