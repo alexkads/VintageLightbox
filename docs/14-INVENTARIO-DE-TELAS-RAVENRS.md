@@ -269,11 +269,11 @@ escolhido (`ChildWindow` e a lista de monitores do `ravenrs-platform-native`), h
 
 | Issue | Lacuna | Telas | Fase |
 |---|---|---|---|
-| RavenRS#1340 | Grade de miniaturas virtual com seleção múltipla e teclado: o `ImageGrid` (PR RavenRS#1352, a camada; a vitrine em PR à parte) | `Sessao`, `NovaFotos`, `Importacao`, `Biblioteca` | 1A, 2 |
-| RavenRS#1341 | `DocumentTabs` com cor por aba: a faixa de cor e o menu do app **já existem** (`DocumentTab::color`, `DocumentTabs::menu`); falta o nome falado da cor e a história no RCB | `Guias` | 0 |
-| RavenRS#629 (já existia) | `Chat` com participantes (cliente, bot, atendente), lado de quem é "eu" e recibos | `ChatbotConversa` | 1E |
-| RavenRS#1342 | `ImageData` em BGRA ou textura compartilhada para a prévia ao vivo | `Revelacao`, `Editor` | 3, 4 |
-| RavenRS#1343 | Pincel sobre a foto: cursor com tamanho e pena, máscara à vista | `RevelacaoLocal`, `EditorFerramentas` | 3, 4 |
+| RavenRS#1340 | Grade de miniaturas virtual com seleção múltipla e teclado: o `ImageGrid` (PRs RavenRS#1352, a camada, e RavenRS#1353, a vitrine) | `Sessao`, `NovaFotos`, `Importacao`, `Biblioteca` | 1A, 2 |
+| RavenRS#1341 | `DocumentTabs` com cor por aba: a faixa de cor e o menu do app **já existem** (`DocumentTab::color`, `DocumentTabs::menu`); o nome falado da cor (`DocumentTab::color_name`) e a história no RCB estão no PR RavenRS#1354 | `Guias` | 0 |
+| RavenRS#629 (já existia) | `Chat` com participantes (cliente, bot, atendente), lado de quem é "eu" e recibos. A parte 1 (`ChatParticipant`, `viewer`, `controlled`, nota interna, recibos, `on_retry`) está no PR RavenRS#1355; respostas rápidas e galeria ficam na parte 2 | `ChatbotConversa` | 1E |
+| RavenRS#1342 | `ImageData` em BGRA para a prévia ao vivo: `ImageData::from_bgra8` e `streaming_bgra`, enviados à GPU sem conversão (PR RavenRS#1356; ~13 ms a menos por quadro de 24 MP) | `Revelacao`, `Editor` | 3, 4 |
+| RavenRS#1343 | Pincel sobre a foto: o `BrushOverlay`, com cursor de tamanho e pena, traço em pixels da foto e máscara à vista (PR RavenRS#1357) | `RevelacaoLocal`, `EditorFerramentas` | 3, 4 |
 | RavenRS#1344 | Alças dos gradientes linear e radial | `RevelacaoLocal` | 3 |
 | RavenRS#1345 | Guias de perspectiva arrastáveis | `RevelacaoPerspectiva` | 3 |
 | RavenRS#1346 | Curva paramétrica com divisores de região | `RevelacaoCurva` | 3 |
