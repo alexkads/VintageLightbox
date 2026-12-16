@@ -277,11 +277,11 @@ escolhido (`ChildWindow` e a lista de monitores do `ravenrs-platform-native`), h
 | RavenRS#1344 | Alças dos gradientes linear e radial: o `GradientHandles` (PR RavenRS#1358) | `RevelacaoLocal` | 3 |
 | RavenRS#1345 | Guias de perspectiva arrastáveis: o `GuideLines`, com lupa (PR RavenRS#1359) | `RevelacaoPerspectiva` | 3 |
 | RavenRS#1346 | Curva paramétrica com divisores de região: a `ParametricCurve`, com a mesma conta do motor (PR RavenRS#1360) | `RevelacaoCurva` | 3 |
-| RavenRS#1347 | (em PR: `ToolRail::shortcut_keys` e o triângulo do grupo) `ToolRail` com grupos e flyout | `EditorFerramentas` | 4 |
-| RavenRS#1348 | Guias puxadas da `Ruler` | `EditorReguas` | 4 |
-| RavenRS#1349 | Edição de caminhos de Bézier (Caneta) | `EditorCaneta` | 4 |
-| RavenRS#1350 | Malha do Deformar | `EditorTransformar` | 4 |
-| RavenRS#1351 | Liquidificar com pincéis de deformação | `EditorFiltros` | 4 |
+| RavenRS#1347 | `ToolRail` com grupos e flyout: `ToolRail::shortcut_keys` e o triângulo do grupo (PR RavenRS#1361) | `EditorFerramentas` | 4 |
+| RavenRS#1348 | Guias puxadas da `Ruler`: `RulerGuides` (PR RavenRS#1362) | `EditorReguas` | 4 |
+| RavenRS#1349 | Edição de caminhos de Bézier (Caneta): `PathEditor` (PR RavenRS#1363) | `EditorCaneta` | 4 |
+| RavenRS#1350 | Malha do Deformar: `WarpHandles` (PR RavenRS#1364) | `EditorTransformar` | 4 |
+| RavenRS#1351 | Liquidificar com pincéis de deformação: `LiquifyBrush` sobre o `BrushOverlay` (PR empilhado no RavenRS#1357) | `EditorFiltros` | 4 |
 
 **Ainda a conferir na prancheta** (o cartão não diz, e só o desenho mostra se falta): `FileBrowser`
 sem miniatura (a janela de escolher fotos usa a grade da #1340), `Canvas` para a foto em ladrilhos
