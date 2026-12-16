@@ -332,7 +332,8 @@ sistemas. Como medir, o que cada número é e o que não dá para medir: [`docs/
 
 Uma segunda interface, em RavenRS, ao lado do `ui-gpui`: o operador a abre pelo popup da abertura
 ou pelas Configurações, e volta quando quiser. O roteiro, as regras e como voltar atrás estão em
-[`docs/13-MIGRACAO-RAVENRS.md`](docs/13-MIGRACAO-RAVENRS.md). O essencial:
+[`docs/13-MIGRACAO-RAVENRS.md`](docs/13-MIGRACAO-RAVENRS.md), e o jeito de andar nele, fase a fase, na skill
+`migracao-ravenrs` (`.claude/skills/migracao-ravenrs/`). O essencial:
 
 - **Workspace à parte** (`exclude` da raiz, `Cargo.lock` e `target` próprios), com o RavenRS por `rev`.
   Compile e teste com `--manifest-path crates/ui-ravenrs/Cargo.toml`; o `make testar` não a inclui.

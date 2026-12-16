@@ -11,20 +11,103 @@ componentes**: as mesmas telas, nomes, textos, ações e fluxos. Só a peça mud
 RCB (RavenComponentBook). Segue o roteiro da migração anterior (`docs/historico/10-MIGRACAO-GPUI.md`):
 as duas interfaces compilam e rodam lado a lado, e abandonar a Beta custa zero.
 
-## As fases
+## Onde estamos (16/12/2026, Beta da 0.1.209)
 
-| Fase | O que entra | Issue |
+> *"nem tem como testar por não funcionar quase nada"* — dono, 16/12/2026.
+
+A fase 0 entregou a casca e a ida e volta, mas a Beta ainda não serve para um atendimento:
+
+| Na Beta hoje | Situação |
+|---|---|
+| Lista de Sessões (tabela, totais, busca, "Hoje", "Limpar") | ✅ só leitura |
+| Relatar problema, Voltar ao VintageLightbox, ida e volta, pânico | ✅ |
+| Projeção vintage (escolha, prévia, vídeo) | ✅ (#63, só da Beta) |
+| Abrir uma sessão | ❌ o duplo clique na linha abre a Projeção, não a sessão |
+| "Nova sessão", "Gráficos", "Retenção", "Espaço" | ❌ desligados |
+| Caixa, Chatbot, Agendamentos, Recuperar cartão (barra lateral) | ❌ desligados |
+| Recortes por situação e escolha de período da lista | ❌ só a aba "Todas" e o "Hoje" |
+| Biblioteca, Importação, Revelação, Editor, Impressão, Exportação | ❌ não existem na Beta |
+
+O tamanho do que falta, contado no `ui-gpui` (linhas de Rust, testes do módulo inclusos):
+
+| Tela do app de sempre | Módulo | Linhas |
 |---|---|---|
-| 0 | Popup, casca da Beta, Sessões (só leitura), relato de problema, ida e volta | #51 |
-| 1 | Abrir a sessão (detalhe, tira, atendimento), menu da conta, Caixa, Chatbot, Agendamentos | — |
-| 2 | Biblioteca e importação | — |
-| 3 | Revelação | — |
-| 4 | Editor em camadas, impressão, exportação | — |
-| — | Projeção vintage, função nova só da Beta | #63 |
-| 5 | O RavenRS vira o padrão, só com paridade, um período sem relatos e o ok do dono | — |
+| Sessões (lista, sessão aberta, atendimento, nova sessão, retenção) | `sessoes/` | 35 210 |
+| Caixa | `caixa/` | 14 975 |
+| Chatbot | `chatbot/` | 8 966 |
+| Agendamentos | `agenda/` | 3 418 |
+| Backup (acervo no R2) | `backup/` | 3 821 |
+| Recuperar cartão | `recuperacao/` | 1 494 |
+| Segunda tela do cliente e balcão | `cliente.rs`, `cliente/`, `balcao/` | 4 254 |
+| Biblioteca e Importação | `biblioteca/`, `importacao/` | 11 270 |
+| Revelação | `revelacao/` | 43 486 |
+| Editor em camadas | `editor/` | 24 836 |
+| Exportação, Impressão, PDF | `exportacao/`, `impressao/`, `pdf/` | 8 372 |
 
-As pranchetas ficam no canvas "VintageLightbox · Beta RavenRS (RCB)" do Claude Design, cada uma ao
-lado da captura do app de hoje.
+A Beta tem 5 125 linhas. A migração é longa: o plano abaixo põe primeiro o que o balcão usa o dia
+inteiro, para a Beta ficar testável cedo, e deixa a Revelação e o Editor (68 mil linhas, motor na GPU)
+para o fim.
+
+## As fases (revistas em 16/12/2026)
+
+Cada fase termina com **um fluxo inteiro testável na Beta**, de ponta a ponta, com dados reais. Uma
+fase só começa depois da anterior juntada no `dev`. Uma issue por fase (ou por parte, quando a fase é
+grande), criada no começo dela, com o modelo completo (história, contexto, o que fazer, telas,
+critérios de aceite).
+
+| Fase | O que entra | Base no `ui-gpui` | Componentes do RCB | Issue |
+|---|---|---|---|---|
+| 0 | Popup, casca, Sessões só leitura, relato, ida e volta | `beta_ravenrs.rs` | `Sidebar`, `PageHeader`, `DataGrid`, `StatusBar`, `BugReporter` | #51 ✅ |
+| — | Projeção vintage, função nova só da Beta | — | `VideoPreview`, `Filmstrip`, `RadioGroup` | #63 ✅ |
+| 1A | **Abrir a sessão:** grade das fotos do site, recortes (Todas, Classificadas, Sinalizadas, À venda, Compradas, Apagadas, Rejeitadas, Sem nota), nota, rejeitar, sinalizar, copiar o link, avisar o cliente, dados do cliente. Na lista: recortes por situação, período e "Espaço" | `sessoes/detalhe.rs`, `sessoes/tela.rs`, `sessoes/periodo.rs`, `detalhes_da_galeria.rs` | `Grid` de `Card` + `Image` + `Rating` + `Badge`, `Tabs` Segmented, `Dialog`, `FormLayout`, `DateTimePicker` | #73 |
+| 1B | **Atendimento no balcão:** tira de fotos, a segunda tela do cliente (foto grande e números), venda na hora (balcão), QR do bot | `sessoes/atendimento.rs`, `tira_de_fotos.rs`, `cliente.rs`, `balcao/`, `qr_do_bot.rs` | `Filmstrip`, `ImageLightbox`, `KeyBar`, `Barcode` (QR) | a criar |
+| 1C | **Caixa:** abrir e fechar, vendas, sangria, estorno, caixa flutuante (F9) | `caixa/` | `KeyBar`, `NumberField`, `Receipt`, `DataGrid`, `ConfirmDialog` | a criar |
+| 1D | **Agendamentos:** a agenda dos ensaios, pedidos, tempo real | `agenda/`, `tempo_real/` | `Scheduler`, `EventCalendar`, `Timeline` | a criar |
+| 1E | **Chatbot:** conversas, anexos, áudio, tempo real e avisos sonoros | `chatbot/`, `tempo_real/`, `sons/` | `Chat`, `AttachmentStrip`, `AudioPlayerButton`, `FloatingPanel` | a criar |
+| 1F | **Nova sessão** (assistente de sete etapas), **Retenção**, **Gráficos**, **Backup**, **Recuperar cartão** | `sessoes/nova/`, `retencao.rs`, `backup/`, `recuperacao/` | `Wizard`, `StepIndicator`, `DropZone`, `FileBrowser`, `Chart` | a criar |
+| 2 | **Biblioteca e Importação:** grade do catálogo, importar do cartão, ejeção | `biblioteca/`, `importacao/` | `VirtualList`/`Grid`, `FileBrowser`, `ProgressBar` | a criar |
+| 3 | **Revelação:** painel de parâmetros, histograma, curvas, rodas de cor, corte, máscaras, antes e depois | `revelacao/` | `Histogram`, `CurveEditor`, `ColorWheel`, `CropOverlay`, `CompareView`, `ZoomPanView`, `DockArea` | a criar |
+| 4 | **Editor em camadas, Exportação, Impressão, PDF do fotolivro** | `editor/`, `exportacao/`, `impressao/`, `pdf/` | `DockArea`, `TransformHandles`, `RubberBand`, `PagedDocumentView` | a criar |
+| 5 | O RavenRS vira o padrão: só com paridade, um período sem relatos e o ok do dono | — | — | — |
+
+**Por que esta ordem.** 1A é o que o balcão abre o dia inteiro, e sem ela nada mais se testa na Beta.
+1B fecha o atendimento com o cliente na frente. O Caixa (1C) vem logo depois porque mexe em dinheiro
+e é o que mais precisa de tempo de teste. Agenda (1D) e Chatbot (1E) dividem o tempo real. 1F junta o
+que se usa uma vez por sessão ou por semana. Biblioteca, Revelação e Editor ficam por último: são
+os maiores, dependem do motor da foto na GPU e o fotógrafo os usa no `ui-gpui` sem prejuízo enquanto
+isso.
+
+### Pronto, em cada fase
+
+O passo a passo de cada fase (abrir, desenvolver, testar, fechar) está na skill
+`migracao-ravenrs` (`.claude/skills/migracao-ravenrs/SKILL.md`).
+
+
+1. **Prancheta antes do código**, no canvas "VintageLightbox · Beta RavenRS (RCB)": cada tela com
+   a captura do app de hoje à esquerda e a prancheta RCB à direita, só com componentes, histórias e
+   ajustes do RCB.
+2. **Lacunas do RavenRS antes da tela:** o que a prancheta precisa e o RCB não tem vira issue e PR
+   no RavenRS, com cartão no RCB. Depois do merge, a Beta sobe o `rev` (hoje `ab2e58bc`, 93 commits
+   atrás do `master` em 16/12/2026).
+3. **Nenhum controle mudo:** cada botão da tela faz o que diz. O que ainda não foi portado aparece
+   desligado e diz onde está ("Ainda só no VintageLightbox de sempre"), nunca um clique sem resposta.
+4. **Grava pelas mesmas rotas e casos de uso** do `ui-gpui`, sem tocar na API nem nas camadas
+   internas (regra 0).
+5. **Testes:** cenário no Raven Test Studio com a sessão de teste, captura PNG da tela pelo
+   `captura.rs`, e uma rodada manual com a Beta compilada no perfil dev, contra a pilha local.
+6. **Lado a lado:** o mesmo gesto no app de sempre e na Beta dá o mesmo resultado no site.
+
+### Decisões que as fases pedem
+
+| Decisão | Fase | Padrão adotado até o dono dizer outra coisa |
+|---|---|---|
+| **Gesto sem internet.** A fila offline mora em `ui-gpui/src/sincronizacao/` (4 051 linhas), e a regra 0 não deixa mudá-la de lugar | 1A | Na Beta o gesto precisa de internet: sem rede, o toast diz isso e nada muda. Levar a fila para uma camada comum seria mudar o `ui-gpui`, e só se faz com o ok do dono |
+| **Segunda tela do cliente.** O RavenRS precisa abrir uma segunda janela num monitor escolhido | 1B | Conferir no RavenRS na abertura da 1B; se faltar, issue lá antes da tela |
+| **Caixa na Beta com dinheiro de verdade** | 1C | A Beta só abre o caixa depois do e2e do ciclo rodar contra ela; até lá, caixa só leitura |
+| **Motor da Revelação na tela do RavenRS.** A prévia é uma textura wgpu do núcleo da foto | 3 | Conferir se o `Image` do RavenRS aceita textura da GPU sem cópia; se não, lacuna no RavenRS antes da fase 3 |
+
+As pranchetas ficam no canvas "VintageLightbox · Beta RavenRS (RCB)" do Claude Design
+(https://claude.ai/artifact/CcRXTHWMPhjWKfWMUQeJ6q), cada uma ao lado da captura do app de hoje.
 
 ## As regras (garantias da #51)
 
@@ -43,7 +126,8 @@ lado da captura do app de hoje.
 - **A atualização do app de sempre não compila a Beta.** O instalador e a atualização seguem com
   `-p ui-gpui --bin ui-gpui`. O `make producao`, o e2e do ciclo e a bateria noturna não a compilam:
   uma Beta quebrada nunca segura uma correção do gpui-kit.
-- **Fase 0 só lê.** As fases seguintes gravam pelos mesmos casos de uso e rotas que o `ui-gpui` já usa.
+- **Fase 0 só lê.** Da fase 1A em diante a Beta grava, pelos mesmos casos de uso e rotas que o
+  `ui-gpui` já usa.
 
 ## Como funciona
 
