@@ -274,10 +274,10 @@ escolhido (`ChildWindow` e a lista de monitores do `ravenrs-platform-native`), h
 | RavenRS#629 (já existia) | `Chat` com participantes (cliente, bot, atendente), lado de quem é "eu" e recibos. A parte 1 (`ChatParticipant`, `viewer`, `controlled`, nota interna, recibos, `on_retry`) está no PR RavenRS#1355; respostas rápidas e galeria ficam na parte 2 | `ChatbotConversa` | 1E |
 | RavenRS#1342 | `ImageData` em BGRA para a prévia ao vivo: `ImageData::from_bgra8` e `streaming_bgra`, enviados à GPU sem conversão (PR RavenRS#1356; ~13 ms a menos por quadro de 24 MP) | `Revelacao`, `Editor` | 3, 4 |
 | RavenRS#1343 | Pincel sobre a foto: o `BrushOverlay`, com cursor de tamanho e pena, traço em pixels da foto e máscara à vista (PR RavenRS#1357) | `RevelacaoLocal`, `EditorFerramentas` | 3, 4 |
-| RavenRS#1344 | Alças dos gradientes linear e radial | `RevelacaoLocal` | 3 |
-| RavenRS#1345 | Guias de perspectiva arrastáveis | `RevelacaoPerspectiva` | 3 |
-| RavenRS#1346 | Curva paramétrica com divisores de região | `RevelacaoCurva` | 3 |
-| RavenRS#1347 | `ToolRail` com grupos e flyout | `EditorFerramentas` | 4 |
+| RavenRS#1344 | Alças dos gradientes linear e radial: o `GradientHandles` (PR RavenRS#1358) | `RevelacaoLocal` | 3 |
+| RavenRS#1345 | Guias de perspectiva arrastáveis: o `GuideLines`, com lupa (PR RavenRS#1359) | `RevelacaoPerspectiva` | 3 |
+| RavenRS#1346 | Curva paramétrica com divisores de região: a `ParametricCurve`, com a mesma conta do motor (PR RavenRS#1360) | `RevelacaoCurva` | 3 |
+| RavenRS#1347 | (em PR: `ToolRail::shortcut_keys` e o triângulo do grupo) `ToolRail` com grupos e flyout | `EditorFerramentas` | 4 |
 | RavenRS#1348 | Guias puxadas da `Ruler` | `EditorReguas` | 4 |
 | RavenRS#1349 | Edição de caminhos de Bézier (Caneta) | `EditorCaneta` | 4 |
 | RavenRS#1350 | Malha do Deformar | `EditorTransformar` | 4 |
