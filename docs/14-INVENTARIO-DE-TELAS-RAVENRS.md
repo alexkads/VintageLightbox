@@ -20,7 +20,10 @@ antes da prancheta.
 | Export do design system no RavenRS | A mesma lista, versionada: `docs/design-system/export/project/components/<C>/README.md` | `alexkads/RavenRS` (`master`) |
 | Canvas "VintageLightbox · Caixa do dia" | O portão do caixa (#52), já no app de sempre | prancheta **Main** |
 
-### O que o canvas da Beta tem hoje (16/12/2026)
+### O que o canvas da Beta tem hoje (16/12/2026, fim da tarde)
+
+Os 16 gabaritos capturados em 16/12 têm, cada um, a prancheta da Beta ao lado.
+
 
 | Prancheta | Gabarito (antes) | Situação |
 |---|---|---|
@@ -43,6 +46,9 @@ antes da prancheta.
 | Retenção (`Retencao`), `NumberField` e `Checkbox` | `GabaritoRetencao` | ✅ |
 | Gráficos (`Graficos`), `Dialog` com três `Chart` | `GabaritoGraficos` | ✅ |
 | Revelação, Enquadrar (`RevelacaoEnquadrar`), `CropOverlay` e `Protractor` | `GabaritoRevelacaoEnquadrar` | ✅ desenho; a foto ao vivo depende da #1342 e as guias da #1345 |
+| Sessões com dados (`MainComDados`): `DataGrid` e os recortes no `SegmentedControl` que vira `ComboBox` com a barra aberta | `GabaritoMainComDados` | ✅ |
+| Nova sessão, etapa 2 sem fotos (`NovaFotos`) e cheia (`NovaFotosCheia`): `DropZone`, `ProgressBar`, `ImageGrid` dos presets | `GabaritoNovaFotos`, `GabaritoNovaFotosCheia` | ✅ falta a janela do cartão |
+| Revelação, Básico (`Revelacao`) e os painéis rolados (`RevelacaoPaineis`): `Slider.inline_label` com `track_colors`, `Eyedropper`, `Accordion` | `GabaritoRevelacao`, `GabaritoRevelacaoPaineis` | ✅ desenho; a prévia ao vivo depende da #1342 |
 | Todo o resto deste inventário | — | ⬜ falta |
 
 As lacunas que as pranchetas da fase 1 acharam (RavenRS#1002 a #1011) estão **todas fechadas**.
