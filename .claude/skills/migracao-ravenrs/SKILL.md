@@ -1,111 +1,155 @@
 ---
 name: migracao-ravenrs
-description: Coordena a migração do VintageLightbox para o RavenRS (a Beta, `crates/ui-ravenrs`, #51) fase a fase, pelo roteiro de `docs/13-MIGRACAO-RAVENRS.md` — qual é a próxima fase, o que fazer antes de escrever código (issue, prancheta "antes e depois" no canvas do Claude Design, lacunas no RavenRS, subir o `rev`), como desenvolver sem tocar no gpui-kit nem na API, como testar e o que conta como fase pronta. Usar SEMPRE que o dono falar em Beta, RavenRS, "nova interface", migração, "terminar as telas da Beta", portar uma tela do `ui-gpui` para a Beta, fase 1A/1B/…/5, RCB, prancheta da Beta, ou pedir o andamento da migração; e antes de qualquer mudança em `crates/ui-ravenrs` ou em `crates/ui-gpui/src/beta_ravenrs.rs`.
+description: Coordena a migração do VintageLightbox para o RavenRS (a Beta, `crates/ui-ravenrs`, #51) — onde ela está, o que desenhar e em que página do canvas "VintageLightbox · Beta RavenRS (RCB)", como casar cada peça com um componente que existe no RCB, quando é permitido escrever código, como testar e o que conta como pronto. Tem os portões que impedem os erros que já aconteceram (código sem prancheta, componente inventado, canvas bagunçado, API do RavenRS adivinhada). Usar SEMPRE que o dono falar em Beta, RavenRS, "nova interface", migração, "terminar as telas da Beta", canvas da Beta, prancheta, antes e depois, gabarito, RCB, design system RavenRS, fase 1A/1B/…/5, ou pedir o andamento da migração; e antes de qualquer mudança em `crates/ui-ravenrs`, em `crates/ui-gpui/src/beta_ravenrs.rs` ou no canvas da Beta.
 ---
 
 # Migração para o RavenRS (a Beta)
 
 > Dono, 25/11/2026: *"O usuário tem que conseguir voltar para a UI com GPKIT a hora que ele
-> quiser"* e *"não vou tolerar adaptações"* (RCB). Dono, 16/12/2026: *"nem tem como testar por não
-> funcionar quase nada"*, e no mesmo dia: *"Não desenvolve nada ainda! Somente atualize o
-> planejamento"*.
+> quiser"* e *"não vou tolerar adaptações"* (RCB). Dono, 16/12/2026: *"Não desenvolve nada ainda!
+> Somente atualize o planejamento"*, *"passe um pente fino antes em todas essas interfaces, para
+> deixar tudo bem desenhadinho"*, *"para não desenhar a tela com componentes que não existem"*, e
+> sobre o antes e depois: *"desse jeito mostrando antes e depois é bem interessante que seja
+> assim"*.
 
-O roteiro (o que é cada fase, a ordem, o tamanho e as decisões em aberto) está em
-[`docs/13-MIGRACAO-RAVENRS.md`](../../../docs/13-MIGRACAO-RAVENRS.md), seções "Onde estamos" e "As
-fases". **Esta skill não repete o roteiro: ela diz como andar nele.** Se o roteiro e esta skill
-discordarem, vale o roteiro, e a skill se corrige no mesmo PR.
+## As três fontes, e para que serve cada uma
 
-## 0. Antes de tudo: o dono pediu código ou plano?
+| Fonte | Responde | Quem muda |
+|---|---|---|
+| **Canvas** "VintageLightbox · Beta RavenRS (RCB)" — https://claude.ai/artifact/CcRXTHWMPhjWKfWMUQeJ6q | **Como cada tela vai ficar** e em que situação está cada prancheta ([pronta], [rasa], [a desenhar]) | quem desenha |
+| [`docs/14-INVENTARIO-DE-TELAS-RAVENRS.md`](../../../docs/14-INVENTARIO-DE-TELAS-RAVENRS.md) | **Quais telas existem**, peça por peça, e qual componente do RCB serve a cada uma; as lacunas | quem acha tela ou lacuna nova |
+| [`docs/13-MIGRACAO-RAVENRS.md`](../../../docs/13-MIGRACAO-RAVENRS.md) | **Em que ordem** se constrói (fases), as regras da #51 e como a Beta funciona | quem fecha ou reordena fase |
 
-- "Planejar", "atualizar o planejamento", "como está a migração": **só documento**. Nada em
-  `crates/`, nenhuma compilação. Atualize o roteiro e as issues.
-- "Faz a fase X", "termina a tela Y", "pode seguir": código, pelo caminho abaixo.
-- Na dúvida entre os dois, é plano. Em 16/12/2026 uma sessão começou a escrever a sessão aberta
-  (1A) e o dono a parou; o rascunho ficou no branch local `claude/beta-abrir-sessao-73`.
+Situação de prancheta muda **nos dois** no mesmo passo: a nota cinza da página do canvas e a linha
+do `docs/14`. Se discordarem, o canvas vale para o desenho e o `docs/14` para a lista de telas; o
+outro se corrige na hora.
 
-## 1. Saber onde a migração está
+O design system é o **RavenRS** do Claude Design (https://claude.ai/artifact/DcR2ESGVavCXhcSTL56AgL),
+versionado no RavenRS em `docs/design-system/export/project/components/<Componente>/README.md`. A
+página "Design system RavenRS" do canvas lista os componentes por família.
 
-1. Leia a tabela "As fases" do `docs/13-MIGRACAO-RAVENRS.md` e as issues abertas:
-   `gh issue list --search "Beta RavenRS" --state open`.
-2. A próxima fase é a primeira da tabela sem ✅, na ordem da tabela. Não pule fase: cada uma deixa
-   um fluxo testável, e a seguinte depende dele (1B precisa da sessão aberta da 1A, por exemplo).
-3. Confira o que a Beta tem de fato no `dev`: `crates/ui-ravenrs/src/tela.rs` (a tabela peça →
-   componente no topo) e os módulos ao lado. O roteiro pode estar atrás do código; corrija-o.
+## Portão 0: plano, desenho ou código?
 
-## 2. Abrir a fase (antes de qualquer linha de código)
+| O dono disse | O que se faz | O que **não** se faz |
+|---|---|---|
+| "planeja", "atualiza o planejamento", "como está" | documento e issues | nada em `crates/`, nada no canvas além de notas |
+| "desenha", "pente fino", "completa o canvas" | pranchetas e notas no canvas, `docs/14` | nenhum código, nenhuma compilação da Beta |
+| "faz a fase X", "implementa a tela Y" | código, **só se o Portão 2 abrir** | — |
 
-Na ordem, cada passo só depois do anterior:
+Na dúvida, é o de menos efeito (plano antes de desenho, desenho antes de código).
 
-1. **Issue da fase** no `alexkads/VintageLightbox`, completa (regra global de work item): história,
-   contexto com os arquivos reais do `ui-gpui`, o que fazer, telas, dependências, critérios de
-   aceite. Fase grande vira partes (1A, 1A-2…), uma issue cada. Ponha o número na tabela do roteiro.
-2. **Prancheta "antes e depois"** no canvas "VintageLightbox · Beta RavenRS (RCB)"
-   (https://claude.ai/artifact/CcRXTHWMPhjWKfWMUQeJ6q): à esquerda a captura do app de hoje (pelo
-   roteiro do `ui-gpui`, `VLB_ROTEIRO`, catálogo próprio e sessão de mentira), à direita a
-   prancheta. Toda peça da prancheta tem par no RCB: componente, história e ajustes do cartão
-   (`project/components/<C>/README.md`), medidas do `preview.html`. Nada inventado: o que não existe
-   vai para a nota *Missing from the library*. Antes de publicar, a tabela peça → componente
-   conferida linha a linha.
-3. **Mostre a prancheta ao dono** e espere o ok. É decisão de produto e muda o que ele vai testar.
-4. **Lacunas no RavenRS:** cada item de *Missing from the library* vira issue e PR no
-   `alexkads/RavenRS`, com cartão no RCB. O app não ganha componente próprio, nem cópia de código do
-   RavenRS, nem cor, medida ou estilo seu.
-5. **Suba o `rev`** do RavenRS no `crates/ui-ravenrs/Cargo.toml` (as três linhas: `ravenrs`,
-   `ravenrs-effects-video-cli`, `ravenrs-e2e`/`-wire`) para o `master` com as lacunas resolvidas, num
-   PR próprio que só compila e roda os testes da Beta.
-6. Decisões da tabela "Decisões que as fases pedem" que tocam a fase: siga o padrão adotado ali; se
-   o dono decidiu outra coisa, atualize a tabela.
+## Portão 1: componente que existe
 
-## 3. Desenvolver a fase
+Antes de pôr qualquer peça numa prancheta ou num código:
 
-- **Worktree e branch:** `claude/beta-<assunto>-<issue>` em `.claude/worktrees/<assunto>`, a partir
-  do `origin/dev`. O checkout principal é dividido entre sessões: nunca edite lá.
-- **Regra 0:** nenhuma linha muda na API, no `domain`, `use-cases`, `adapters`, `infrastructure`,
-  `controle-local` nem `biblioteca-core` por causa da Beta. No `ui-gpui`, só
-  `src/beta_ravenrs.rs` e as linhas que o chamam. Precisa de algo que só o `ui-gpui` tem (a fila
-  offline, por exemplo)? Pare e leve ao dono; não copie nem mova.
-- **Referência de comportamento:** a tela do `ui-gpui` (e, acima dela, o site). Mesmos nomes,
-  textos, recortes e gestos. Regra de negócio já está em `biblioteca-core`/`use-cases`: chame, não
-  reescreva. Nos textos, "revelar" e "editar" seguem `REVELAR_E_EDITAR.md` do e-commerce.
-- **Grava pelas mesmas rotas** (`PosVendaApi`, os casos de uso). O padrão da Beta é uma porta
-  (`trait`) que bloqueia numa thread, com versão de teste: a tela nunca chama tokio nem chaveiro.
-- **Nenhum controle mudo:** o que ainda não foi portado fica desligado e diz "Ainda só no
-  VintageLightbox de sempre".
-- **Antes de escrever contra a API do RavenRS**, leia o código no `rev` fixado
-  (`git -C ~/Projects/RavenRS show <rev>:crates/<crate>/src/<arquivo>`) ou o MCP do RavenRS
-  (`cargo ravenrs mcp`). Nada de adivinhar assinatura por grep.
-- **Atualize a tabela peça → componente** no topo do módulo da tela.
+```bash
+cd ~/Projects/RavenRS && git fetch -q origin master
+git ls-tree -d --name-only origin/master docs/design-system/export/project/components/ | xargs -n1 basename
+git show origin/master:docs/design-system/export/project/components/<Componente>/README.md
+```
 
-## 4. Compilar e testar
+- O nome tem de estar na lista. A história e os ajustes têm de estar no cartão (`README.md`), e as
+  medidas no `preview.html` dele. O que o cartão não diz que o componente faz, ele não faz.
+- Não está, ou o cartão não cobre o que a tela pede: é **lacuna**. Ela vai para a nota laranja da
+  página e para a tabela "As lacunas" do `docs/14`, e vira issue no `alexkads/RavenRS` (com cartão no
+  RCB) **antes** da prancheta que a usa. A prancheta nunca desenha a lacuna por conta própria.
+- Composição é permitida (um `Card` com `Image`, `Rating` e `Badge`). Peça montada à mão, cor,
+  medida, raio ou fonte própria, não.
 
-- **Perfil dev**, sempre (regra global de 15/12/2026). `--release` só para medir ou empacotar.
-  Se a janela ficar lenta, `[profile.dev.package."*"] opt-level = 2` no `crates/ui-ravenrs/Cargo.toml`.
-- Workspace à parte: `cargo build|test|clippy --manifest-path crates/ui-ravenrs/Cargo.toml`
-  (`clippy --all-targets -- -D warnings`). O `make testar` não a inclui.
-- `CARGO_INCREMENTAL=0`, um build da Beta por vez, com `nice -n 10 -j 4`. Antes, `df -h
-  /System/Volumes/Data` e a vigilância de `/private/tmp/claude-501`.
-- **Captura** da tela nova em `captura.rs` (`VLB_CAPTURAS=<pasta> cargo test … capturas`) e
-  comparação com a prancheta, lado a lado, nunca de memória.
-- **Raven Test Studio:** cenário novo em `crates/ui-ravenrs/tests/e2e/` para o fluxo da fase, com a
-  sessão de teste do `e2e.rs` (ponha nela os dados que a fase precisa).
-- **Rodada manual** com o binário dev contra a pilha local (`VLB_CATALOG`, `VLB_SESSAO_ARQUIVO`,
-  `VLB_POS_VENDA_URL`; ver "Para desenvolver" no roteiro). O mesmo gesto no `ui-gpui` e na Beta
-  tem de dar o mesmo resultado no site.
-- Evidências (capturas, log) em `docs/evidencias/` e no chat.
+## Portão 2: código só com o desenho completo
 
-## 5. Fechar a fase
+Uma fase só vira código quando **todas** as pranchetas das telas dela, no inventário, estão
+**[pronta]** no canvas, **com o ok do dono** no chat, e as lacunas delas estão fechadas no RavenRS.
+"Todas" inclui diálogos, gavetas, menus e estados (vazio, carregando, erro, sem rede), não só a tela
+principal: prancheta [rasa] fecha o portão.
 
-1. PR para o `dev` com `Closes #N` (descrição e commit), pelo template; commit no padrão
-   `commit-com-tempo`, sem trailer de coautoria.
-2. No mesmo PR: ✅ e número da issue na tabela "As fases", "Onde estamos" atualizado, decisões novas
-   na tabela delas.
-3. Merge só com o ok do dono no chat. A Beta não entra no `make producao`: ela chega aos balcões
-   pela preparação sozinha (`scripts/preparar-beta-ravenrs.*`) quando a versão do app sobe.
-4. Novidades da versão: a Beta entra como "nova interface em teste", sem detalhe de segurança.
-5. Limpeza: `cargo clean` na worktree só ao removê-la (PR juntado), e o resto da regra global.
+Hoje (16/12/2026) nenhuma fase da 1A em diante passa: Caixa, Chatbot e Agendamentos estão [rasa], e
+o resto está [a desenhar].
 
-## 6. Relatar o andamento
+## Desenhar no canvas
 
-Quando o dono perguntar como vai a migração: a tabela "As fases" com o estado de cada uma, a fase
-em curso (issue, PR, o que falta), as lacunas abertas no RavenRS e as decisões que esperam por ele.
-Curto, sem repetir o que ele já sabe.
+### Como o canvas está organizado
+
+- Uma página por grupo do inventário: Leia antes, 0 · Casca, 1 · Sessões, 2 · Nova sessão,
+  3 · Dentro da sessão, 4 · Revelação, 5 · Edição, 6 · Caixa, 7 · Chatbot, 8 · Agendamentos,
+  9 · Biblioteca e arquivos, 10 · Backup e Recuperar cartão, Design system RavenRS.
+- Em cada página, uma linha por tela: **à esquerda o gabarito** (captura do app de hoje,
+  `Gabarito<Id>.dc.html`, x = 0) e **à direita a prancheta** RavenRS (`<Id>.dc.html`, x = 1520),
+  1440 de largura cada; linhas a cada 1300 em y, com um título (`kind: title1`) 300 acima.
+- Ao lado (x = 3080): nota azul (peça → componente, com a história do cartão), verde (lacunas
+  fechadas), laranja (lacunas abertas). A nota cinza "A desenhar nesta página" é a lista de
+  trabalho da página.
+- Os nomes (`Id`) são os da coluna Id do `docs/14`.
+
+### O passo a passo de uma prancheta
+
+1. **Leia o tipo do canvas uma vez por sessão:** `read_file` do `SKILL.md` do artefato, e o
+   `artifact-type/reference/format.md` antes da primeira prancheta.
+2. **Gabarito:** a captura do app de hoje, tirada pelo roteiro do `ui-gpui` (`VLB_ROTEIRO`, catálogo
+   próprio, sessão de mentira, API desligada; ver a memória "testar o app eu mesmo"). Um build de
+   depuração do app por vez, e o `target` sai depois das capturas. O gabarito entra como imagem
+   enviada ao artefato dentro do `Gabarito<Id>.dc.html`. Estado de teste (toast vermelho, "Sem
+   internet") é dito numa nota; a prancheta mostra o estado normal, ou o estado que ela representa.
+3. **Prancheta:** só peças que passaram no Portão 1, com os textos, a ordem e os nomes do app de
+   hoje (nada de botão, texto ou estado que o app não tem). Uma prancheta por estado que muda o
+   desenho.
+4. **Tabela peça → componente** na nota azul, e conferência dela linha a linha contra os cartões
+   antes de publicar.
+5. **Publicar sem estragar o canvas:** releia o `project/canvas.json` logo antes; mude só as suas
+   chaves (o `boards` da prancheta com `page`, `x`, `y`, `w`, `h`, `title`; o `order`; as notas da
+   página); nenhuma prancheta por cima de outra; nunca tire nota ou prancheta de outra pessoa. Uma
+   publicação por vez, com a `base_version` da anterior.
+6. **Situação:** mude para [pronta] na nota cinza da página e no `docs/14` (✅), no mesmo passo.
+7. **Mostre ao dono** com o link da prancheta (`<url>#artboard-<Id>`) e espere o ok antes de contar
+   a fase como desenhada.
+
+### A ordem do desenho
+
+A do `docs/14`, seção "A ordem do desenho": conferências e lacunas; completar o que está [rasa]
+(Caixa, Chatbot, Agendamentos); Dentro da sessão; Nova sessão e o resto da lista; Revelação e Edição;
+Biblioteca e arquivos.
+
+## Construir uma fase (depois do Portão 2)
+
+1. **Issue da fase** completa (regra global de work item), com o link de cada prancheta. Ponha o
+   número na tabela "As fases" do `docs/13`.
+2. **Suba o `rev`** do RavenRS no `crates/ui-ravenrs/Cargo.toml` (`ravenrs`,
+   `ravenrs-effects-video-cli`, `ravenrs-e2e`, `ravenrs-e2e-wire`) para o `master` que tem as
+   lacunas fechadas, num PR próprio que só compila e testa a Beta.
+3. **Worktree e branch:** `claude/beta-<assunto>-<issue>` em `.claude/worktrees/<assunto>`, a partir
+   do `origin/dev`. Nunca edite o checkout principal: ele é dividido entre sessões.
+4. **Regra 0:** nada muda na API, no `domain`, `use-cases`, `adapters`, `infrastructure`,
+   `controle-local` nem `biblioteca-core`; no `ui-gpui`, só `src/beta_ravenrs.rs` e as linhas que o
+   chamam. Precisa de algo que só o `ui-gpui` tem (a fila offline, por exemplo)? Pare e leve ao
+   dono.
+5. **A API do RavenRS se lê, não se adivinha:** `git -C ~/Projects/RavenRS show
+   <rev>:crates/<crate>/src/<arquivo>` ou `cargo ravenrs mcp`, no `rev` fixado.
+6. **O código segue a prancheta:** os mesmos componentes, histórias e ajustes. A tabela peça →
+   componente vai no topo do módulo da tela.
+7. **Comportamento do `ui-gpui`** (e, acima dele, do site): mesmos nomes, textos, recortes e gestos;
+   regra de negócio de `biblioteca-core`/`use-cases`, chamada, não reescrita. Grava pelas mesmas
+   rotas, por uma porta (`trait`) com versão de teste. Nenhum controle mudo: o que não foi portado
+   fica desligado e diz "Ainda só no VintageLightbox de sempre".
+8. **Testes:** perfil dev (nunca `--release` para testar), `cargo build|test|clippy
+   --manifest-path crates/ui-ravenrs/Cargo.toml`, `CARGO_INCREMENTAL=0`, um build por vez, `nice -n
+   10 -j 4`, disco conferido antes. Captura PNG pelo `captura.rs` **lado a lado com a prancheta**,
+   cenário no Raven Test Studio, rodada manual contra a pilha local. Evidências em `docs/evidencias/`
+   e no chat.
+9. **Fechar:** PR para o `dev` com `Closes #N`, commit no padrão `commit-com-tempo` sem trailer, ✅ na
+   tabela "As fases"; merge só com o ok do dono; limpeza da regra global.
+
+## Os erros que já aconteceram (e o portão que os segura)
+
+| Quando | O que aconteceu | Portão |
+|---|---|---|
+| 18–19/11/2026 | Pranchetas inventavam peças (bolhas, menu azul); o dono criou o RCB por isso | 1 |
+| 18–19/11/2026 | API do RavenRS adivinhada por grep: 22 erros na primeira compilação | Construir, passo 5 |
+| 21/11/2026 | Prancheta com peças fora do RCB (quadrado na marca, rodapé com avatar, números no fluxograma) | 1 |
+| 16/12/2026 | Código da sessão aberta começado sem prancheta, e o dono parou: "Não desenvolve nada ainda!" | 0 e 2 |
+| 16/12/2026 | Canvas com tudo numa página e só as telas principais: "muito superficial", "desorganizado" | Desenhar |
+
+## Relatar o andamento
+
+Curto, nesta ordem: quantas pranchetas [pronta], [rasa] e [a desenhar] por página do canvas; as
+lacunas abertas no RavenRS (com número); a fase em código, se houver, e o que falta; as decisões que
+esperam pelo dono (tabela "Decisões que as fases pedem" do `docs/13`).

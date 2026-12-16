@@ -77,6 +77,16 @@ que se usa uma vez por sessão ou por semana. Biblioteca, Revelação e Editor f
 os maiores, dependem do motor da foto na GPU e o fotógrafo os usa no `ui-gpui` sem prejuízo enquanto
 isso.
 
+### Desenho completo antes do código (dono, 16/12/2026)
+
+> *"passe um pente fino antes em todas essas interfaces, para deixar tudo bem desenhadinho"*.
+
+Nenhuma fase vira código antes de **todas** as telas dela estarem desenhadas no canvas, com o
+gabarito do app de hoje ao lado, e aprovadas pelo dono. A lista de telas, peça por peça, com o
+componente do RCB de cada uma e as lacunas, é o
+[`14-INVENTARIO-DE-TELAS-RAVENRS.md`](14-INVENTARIO-DE-TELAS-RAVENRS.md). O canvas tem uma página
+por grupo desse inventário.
+
 ### Pronto, em cada fase
 
 O passo a passo de cada fase (abrir, desenvolver, testar, fechar) está na skill
