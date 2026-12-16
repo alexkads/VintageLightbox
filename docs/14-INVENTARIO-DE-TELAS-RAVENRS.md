@@ -235,28 +235,45 @@ Base: `backup/tela.rs`, `recuperacao/tela.rs`.
 
 ---
 
-## As lacunas que este inventário acha
+## A paridade de componentes (conferida em 16/12/2026)
 
-Antes das pranchetas de cada grupo, cada uma vira issue no `alexkads/RavenRS` (e cartão no RCB):
+> *"Não tem um componente, nem começa a fazer nada"* — dono, 16/12/2026. Compilar componente no
+> RavenRS no meio do desenvolvimento para tudo; a paridade se resolve antes.
 
-| Lacuna | Telas | Fase |
-|---|---|---|
-| Segunda janela sem moldura num monitor escolhido | `TelaDoCliente` | 1B |
-| Prévia da foto direto de textura wgpu, sem cópia | `Revelacao`, `Editor` | 3 |
-| Guias de perspectiva arrastáveis | `RevelacaoPerspectiva` | 3 |
-| Cursor do pincel e alças dos gradientes linear e radial | `RevelacaoLocal` | 3 |
-| Malha do Deformar | `EditorTransformar` | 4 |
-| Edição de caminho de Bézier | `EditorCaneta` | 4 |
-| Ferramentas do Liquidificar sobre a foto | `EditorFiltros` | 4 |
+Cada peça marcada ❓ ou ❌ acima foi conferida no cartão do RCB e no código do RavenRS (`master`).
 
-E as conferências (❓) que podem virar lacuna: `DocumentTabs` com cor, atalhos de período no
-`DateRangePicker`, `FileBrowser` com miniaturas, grade virtual com seleção, `FloatingPanel`
-arrastável, slider que zera com duplo clique, flyout no `ToolRail`, linha de camada com máscara,
-guias na `Ruler`, `Canvas` em ladrilhos.
+**Já existe (a conferência fechou):** atalhos de período (`DateRangePicker::preset`), painel
+flutuante arrastável (`FloatingPanel::movable`), slider com neutro (`Slider::neutral`), seleção
+múltipla com Shift e ⌘ (`SelectionMode::Multiple`), segunda janela sem moldura num monitor
+escolhido (`ChildWindow` e a lista de monitores do `ravenrs-platform-native`), histograma por canal
+(`HistogramChannel`), conta-gotas sobre a foto (`EyedropperArea`), linha de camada composta no
+`SortableList`, as visões Agenda, Ano e Estação do `EventCalendar`, mídia na conversa (`ChatMedia`).
+
+**Lacunas abertas no RavenRS** (cada uma bloqueia as pranchetas e a fase das telas dela):
+
+| Issue | Lacuna | Telas | Fase |
+|---|---|---|---|
+| RavenRS#1340 | Grade de miniaturas virtual com seleção múltipla e teclado | `Sessao`, `NovaFotos`, `Importacao`, `Biblioteca` | 1A, 2 |
+| RavenRS#1341 | `DocumentTabs` com cor por aba | `Guias` | 0 |
+| RavenRS#629 (já existia) | `Chat` com participantes (cliente, bot, atendente), lado de quem é "eu" e recibos | `ChatbotConversa` | 1E |
+| RavenRS#1342 | `ImageData` em BGRA ou textura compartilhada para a prévia ao vivo | `Revelacao`, `Editor` | 3, 4 |
+| RavenRS#1343 | Pincel sobre a foto: cursor com tamanho e pena, máscara à vista | `RevelacaoLocal`, `EditorFerramentas` | 3, 4 |
+| RavenRS#1344 | Alças dos gradientes linear e radial | `RevelacaoLocal` | 3 |
+| RavenRS#1345 | Guias de perspectiva arrastáveis | `RevelacaoPerspectiva` | 3 |
+| RavenRS#1346 | Curva paramétrica com divisores de região | `RevelacaoCurva` | 3 |
+| RavenRS#1347 | `ToolRail` com grupos e flyout | `EditorFerramentas` | 4 |
+| RavenRS#1348 | Guias puxadas da `Ruler` | `EditorReguas` | 4 |
+| RavenRS#1349 | Edição de caminhos de Bézier (Caneta) | `EditorCaneta` | 4 |
+| RavenRS#1350 | Malha do Deformar | `EditorTransformar` | 4 |
+| RavenRS#1351 | Liquidificar com pincéis de deformação | `EditorFiltros` | 4 |
+
+**Ainda a conferir na prancheta** (o cartão não diz, e só o desenho mostra se falta): `FileBrowser`
+sem miniatura (a janela de escolher fotos usa a grade da #1340), `Canvas` para a foto em ladrilhos
+do editor (depende da #1342).
 
 ## A ordem do desenho
 
-1. **Conferências e lacunas** acima, no cartão de cada componente.
+1. **Lacunas fechadas no RavenRS** (tabela acima), na ordem das fases: a #1340 antes de tudo.
 2. **Completar o que está raso** (🟡): Caixa, Chatbot e Agendamentos com todos os diálogos e estados.
 3. **A sessão por dentro** (§3), que é a fase 1A e a 1B.
 4. **Nova sessão** (§2), Retenção, Gráficos, Backup e Recuperar cartão.
