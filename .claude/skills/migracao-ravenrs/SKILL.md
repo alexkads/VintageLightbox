@@ -135,8 +135,12 @@ Na ordem, sempre o primeiro item que não está bloqueado:
 ### A ordem do desenho
 
 A do `docs/14`, seção "A ordem do desenho": conferências e lacunas; completar o que está [rasa]
-(Caixa, Chatbot, Agendamentos); Dentro da sessão; Nova sessão e o resto da lista; Revelação e Edição;
+(Caixa, Chatbot, Agendamentos); Dentro da sessão; Nova sessão e o resto da lista; Revelação;
 Biblioteca e arquivos.
+
+**A Edição (o editor em camadas, §5) fica em gpui-kit** (dono, 16/12/2026): abre numa janela à parte,
+já parece o Photoshop, e o núcleo do balcão é a Revelação. A Beta abre o editor de hoje; não desenhe
+nem code a Edição em RavenRS até o dono pedir.
 
 ## Construir uma fase (depois do Portão 2)
 

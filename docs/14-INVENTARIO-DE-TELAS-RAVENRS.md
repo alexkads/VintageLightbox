@@ -167,6 +167,12 @@ Base: `revelacao/tela.rs` (10 mil linhas) e `revelacao/tela/*`, `revelacao/contr
 Base: `editor/janela.rs` (8 mil linhas) e `editor/janela/*`, `editor/giro.rs`, `app/editor.rs`.
 É uma janela própria por foto.
 
+> **Fica em gpui-kit por enquanto (decisão do dono, 16/12/2026).** A Edição abre numa janela à
+> parte e já tem o visual do Photoshop; o núcleo do balcão é a Revelação. A Beta abre a mesma
+> janela do editor de hoje, sem migrá-la. Não desenhe nem code esta seção em RavenRS até o dono
+> pedir: as peças abaixo ficam como referência, e os componentes da Edição feitos no RavenRS
+> (#1347 a #1351) servem para quando chegar a vez dela.
+
 | Id | Tela / peça | Componentes do RCB | Estados | Lacunas e conferências |
 |---|---|---|---|---|
 | `Editor` | A janela: menus, opções da ferramenta, aba do documento, palco em ladrilhos, painéis, barra de status | `TitleBar`, `Menubar`, `Toolbar`, `DocumentTabs`, `Canvas`, `DockArea`, `StatusBar` | não salvo, salvando | ❓ `Canvas` para a foto em ladrilhos na GPU |
@@ -293,7 +299,8 @@ do editor (depende da #1342).
 2. **Completar o que está raso** (🟡): Caixa, Chatbot e Agendamentos com todos os diálogos e estados.
 3. **A sessão por dentro** (§3), que é a fase 1A e a 1B.
 4. **Nova sessão** (§2), Retenção, Gráficos, Backup e Recuperar cartão.
-5. **Revelação** (§4) e **Edição** (§5), cada uma com todos os painéis e ferramentas.
+5. **Revelação** (§4), com todos os painéis e ferramentas. A **Edição** (§5) fica em gpui-kit,
+   aberta pela Beta, até o dono pedir a migração.
 6. Biblioteca, Importação, Exportação, Impressão e PDF (§9).
 
 Cada prancheta só entra no canvas com o gabarito ao lado (captura do app de hoje pelo roteiro) e a
