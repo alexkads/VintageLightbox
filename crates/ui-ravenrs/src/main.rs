@@ -12,6 +12,8 @@
 mod captura;
 mod dados;
 mod e2e;
+mod espaco;
+mod periodo;
 mod projecao;
 mod relato;
 mod sessao;
@@ -151,7 +153,12 @@ fn main() -> Result<(), PlatformError> {
         tokio: tokio.handle().clone(),
     });
     let resultado = run_as(
-        tela::Beta::new(compartilhado, erros, ao_relatar).com_porta(porta),
+        tela::Beta::new(compartilhado, erros, ao_relatar)
+            .com_porta(porta)
+            .com_espaco(Arc::new(espaco::PortaDoDisco {
+                tokio: tokio.handle().clone(),
+                catalogo: catalogo.clone(),
+            })),
         janela,
         identidade,
     );

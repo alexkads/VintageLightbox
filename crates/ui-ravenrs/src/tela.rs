@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 
 use biblioteca_core::dinheiro;
 use biblioteca_core::sessoes::{
-    self, Criterio, EstadoDoFotolivro, EstadoNoCaixa, FaixaDeDatas, SessaoFotografica,
+    self, Criterio, EstadoDoFotolivro, EstadoNoCaixa, SessaoFotografica, Situacao,
 };
 use ravenrs::movie::{BugLabels, BugReporter, FlightRecorder, RecentErrors};
 use ravenrs::prelude::*;
@@ -35,6 +35,7 @@ use ravenrs::widgets::grid::{CellAlign, DataGrid, GridColumn, GridData, Value};
 use std::collections::BTreeSet;
 
 use crate::dados::{Carga, Lista};
+use crate::espaco::{Espaco, Medidas, PortaDoEspaco};
 use crate::projecao::escolha::TelaDaEscolha;
 use crate::projecao::fotos::{FotoDaProjecao, Origem};
 use crate::projecao::projetor::{Fotos, Projetor};
@@ -137,9 +138,12 @@ pub struct Beta {
     compartilhado: Arc<Compartilhado>,
     barra: SidebarState,
     busca: State<String>,
-    /// O período da lista: abre em hoje, como o app (`Criterio::periodo`).
-    hoje: State<Option<String>>,
+    /// O período da lista: abre em hoje, como o app (`Criterio::periodo`); `None` é todo o período.
+    periodo: State<Option<DateRange>>,
+    /// A aba da situação: 0 é "Todas", e as outras seguem `Situacao::TODAS`.
     aba: State<usize>,
+    /// O diálogo do Espaço (#82).
+    espaco: Espaco,
     toasts: Toasts,
     gravador: FlightRecorder,
     relator: BugReporter,
@@ -190,12 +194,14 @@ impl Beta {
                 ("interface".to_owned(), "ravenrs-beta".to_owned()),
             ]
         });
+        let espaco = Espaco::new(Arc::new(SemDisco), Self::acordador(&compartilhado));
         Self {
             compartilhado,
             barra: SidebarState::new(true),
             busca: State::new(String::new()),
-            hoje: State::new(Some(dia_de_hoje())),
+            periodo: State::new(Some(crate::periodo::so_hoje(crate::periodo::hoje()))),
             aba: State::new(0),
+            espaco,
             toasts,
             gravador,
             relator,
@@ -205,6 +211,26 @@ impl Beta {
             sessao: State::new(None),
             porta: Arc::new(SemSite),
         }
+    }
+
+    /// Liga o Espaço ao disco.
+    pub fn com_espaco(mut self, porta: Arc<dyn PortaDoEspaco>) -> Self {
+        self.espaco = Espaco::new(porta, Self::acordador(&self.compartilhado));
+        self
+    }
+
+    /// 🧪 A Beta com o Espaço aberto e medido (captura).
+    #[cfg(test)]
+    pub fn com_espaco_aberto(self, medidas: crate::espaco::Medidas) -> Self {
+        self.espaco.com_medidas(medidas);
+        self
+    }
+
+    /// 🧪 A Beta noutro período (captura).
+    #[cfg(test)]
+    pub fn com_periodo(self, periodo: Option<DateRange>) -> Self {
+        self.periodo.set(periodo);
+        self
     }
 
     /// Liga a sessão aberta ao site.
@@ -480,15 +506,12 @@ impl Beta {
                 self.selecao.clone(),
                 self.escolha.clone(),
             );
-            let (busca, hoje) = (self.busca.clone(), self.hoje.clone());
+            let (busca, periodo, aba) =
+                (self.busca.clone(), self.periodo.clone(), self.aba.clone());
             let sessoes = lista.map(|l| l.sessoes.clone()).unwrap_or_default();
             move || {
                 let agora = chrono::Utc::now().timestamp();
-                let criterio = Criterio {
-                    busca: busca.get(),
-                    situacao: None,
-                    periodo: hoje.get().map(FaixaDeDatas::no_dia),
-                };
+                let criterio = criterio(busca.get(), periodo.get(), aba.get());
                 let visiveis = sessoes::filtrar(&sessoes, &criterio, agora);
                 let escolhida = selecao
                     .get()
@@ -521,11 +544,14 @@ impl Beta {
             Text::new("Sessões fotográficas").style(TextStyle::Headline),
             Badge::new("Beta").tone(Tone::Neutral),
             Spacer::new(),
-            Button::new(format!("Espaço · {espaco}"))
-                .style(ButtonStyle::Secondary)
-                .size(ButtonSize::Small)
-                .icon(IconName::HardDrive)
-                .disabled(true),
+            {
+                let espaco_da_janela = self.espaco.clone();
+                Button::new(format!("Espaço · {espaco}"))
+                    .style(ButtonStyle::Secondary)
+                    .size(ButtonSize::Small)
+                    .icon(IconName::HardDrive)
+                    .on_click(move || espaco_da_janela.abrir())
+            },
             Button::new("Retenção")
                 .style(ButtonStyle::Secondary)
                 .size(ButtonSize::Small)
@@ -590,20 +616,32 @@ impl Beta {
 
     fn sessoes(&self, lista: &Lista) -> AnyView {
         let agora = chrono::Utc::now().timestamp();
-        let criterio = Criterio {
-            busca: self.busca.get(),
-            situacao: None,
-            periodo: self.hoje.get().map(FaixaDeDatas::no_dia),
-        };
+        let criterio = criterio(self.busca.get(), self.periodo.get(), self.aba.get());
         let visiveis = sessoes::filtrar(&lista.sessoes, &criterio, agora);
+        // As contagens das abas: o mesmo recorte de busca e período, sem a situação.
+        let sem_situacao = Criterio {
+            situacao: None,
+            ..criterio.clone()
+        };
+        let do_periodo = sessoes::filtrar(&lista.sessoes, &sem_situacao, agora);
+        let mut situacoes = Tabs::new(self.aba.binding())
+            .variant(TabsVariant::Segmented)
+            .item(format!("Todas {}", do_periodo.len()));
+        for situacao in Situacao::TODAS {
+            let quantas = do_periodo
+                .iter()
+                .filter(|s| s.situacao(agora) == situacao)
+                .count();
+            situacoes = situacoes.item(format!("{} {quantas}", situacao.rotulo()));
+        }
         let soma = sessoes::somar_totais(&visiveis);
         let estudio = lista
             .estudio
             .as_ref()
             .map(|e| format!(" · {}", e.nome))
             .unwrap_or_default();
-        let (busca, hoje) = (self.busca.clone(), self.hoje.clone());
-        let limpar = (self.busca.clone(), self.hoje.clone());
+        let hoje = self.periodo.clone();
+        let limpar = (self.busca.clone(), self.periodo.clone(), self.aba.clone());
         let barra = HStack::new((
             Button::new("Nova sessão")
                 .icon(IconName::Plus)
@@ -611,19 +649,18 @@ impl Beta {
             TextField::new(self.busca.binding())
                 .placeholder("Título, e-mail ou telefone…")
                 .icon(IconName::Search)
-                .width(440.0),
+                .width(380.0),
             Button::new("Hoje")
                 .style(ButtonStyle::Secondary)
                 .icon(IconName::CalendarCheck)
-                .on_click(move || hoje.set(Some(dia_de_hoje()))),
-            Tabs::new(self.aba.binding())
-                .item(format!("Todas {}", visiveis.len()))
-                .variant(TabsVariant::Segmented),
+                .on_click(move || hoje.set(Some(crate::periodo::so_hoje(crate::periodo::hoje())))),
+            crate::periodo::campo(self.periodo.binding(), crate::periodo::hoje()),
             Button::new("Limpar")
                 .style(ButtonStyle::Ghost)
                 .on_click(move || {
                     limpar.0.set(String::new());
                     limpar.1.set(None);
+                    limpar.2.set(0);
                 }),
             Spacer::new(),
             Button::new("Gráficos")
@@ -633,7 +670,6 @@ impl Beta {
         ))
         .spacing(8.0)
         .align(Align::Center);
-        let _ = busca;
         let vendas = if soma.caixa.vendas == 0 {
             "nenhuma venda no PDV".to_owned()
         } else if soma.caixa.vendas == 1 {
@@ -693,8 +729,11 @@ impl Beta {
         let tabela = grade(&visiveis, agora)
             .selection(self.selecao.binding())
             .on_row_activate(abrir);
+        // As situações numa linha própria, com a largura inteira: na barra de cima elas
+        // encavalavam no "Limpar" e cortavam o "Gráficos".
+        let situacoes = VStack::new((situacoes,)).align(Align::Start);
         Box::new(
-            VStack::new((barra, cartoes, recorte, tabela, rodape))
+            VStack::new((barra, situacoes, cartoes, recorte, tabela, rodape))
                 .spacing(16.0)
                 .padding(24.0)
                 .align(Align::Stretch)
@@ -714,12 +753,41 @@ impl Beta {
             tela.avisos(&self.toasts);
             return tela.corpo();
         }
+        self.espaco.avisos(&self.toasts);
         match carga {
             Carga::Lendo => self.mensagem("Lendo as sessões…", String::new()),
             Carga::SemSessao => self.sem_sessao(),
             Carga::Falhou(erro) => self.mensagem("Não foi possível ler as sessões", erro.clone()),
             Carga::Pronta(lista) => self.sessoes(lista),
         }
+    }
+}
+
+/// O filtro da lista: a busca, o período e a aba da situação (0 é "Todas").
+fn criterio(busca: String, periodo: Option<DateRange>, aba: usize) -> Criterio {
+    Criterio {
+        busca,
+        situacao: aba
+            .checked_sub(1)
+            .and_then(|i| Situacao::TODAS.get(i).copied()),
+        periodo: crate::periodo::faixa(periodo),
+    }
+}
+
+/// O disco de quando não há disco ligado (testes): nada medido, nada a limpar.
+#[derive(Debug, Default)]
+struct SemDisco;
+
+impl PortaDoEspaco for SemDisco {
+    fn medir(&self) -> Medidas {
+        Medidas::default()
+    }
+    fn limpar(
+        &self,
+        _: u32,
+        _: &(dyn Fn(infrastructure::fotos_locais::Andamento) + Send + Sync),
+    ) -> Result<String, String> {
+        Ok("Nada saiu: não havia o que limpar.".to_owned())
     }
 }
 
@@ -828,6 +896,7 @@ impl Component for Beta {
                     .grow(1.0),
                 self.barra_de_rodape(),
                 self.relator.clone(),
+                self.espaco.dialogo(),
                 Toaster::new(self.toasts.clone()).bottom_inset(StatusBar::HEIGHT),
             ))
             .spacing(0.0)
@@ -866,5 +935,22 @@ mod testes {
             Value::Text("?".into()),
             "caixa sem resposta da API"
         );
+    }
+
+    #[test]
+    fn a_aba_da_situacao_e_o_periodo_viram_o_criterio_do_app() {
+        assert_eq!(criterio(String::new(), None, 0).situacao, None, "Todas");
+        for (aba, situacao) in Situacao::TODAS.iter().enumerate() {
+            assert_eq!(
+                criterio(String::new(), None, aba + 1).situacao,
+                Some(*situacao)
+            );
+        }
+        assert_eq!(criterio(String::new(), None, 9).situacao, None);
+        let hoje = crate::periodo::so_hoje(chrono::NaiveDate::from_ymd_opt(2026, 12, 16).unwrap());
+        let filtro = criterio("Silva".into(), Some(hoje), 4);
+        assert_eq!(filtro.situacao, Some(Situacao::Vencida));
+        assert_eq!(filtro.periodo.unwrap().de, "2026-12-16");
+        assert_eq!(filtro.busca, "Silva");
     }
 }
