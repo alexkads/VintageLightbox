@@ -1,11 +1,11 @@
 {
-  "versao": "0.1.209",
-  "titulo": "A nova interface, em teste, fica pronta antes de você clicar.",
+  "versao": "0.1.210",
+  "titulo": "Na nova interface, em teste, a sessão inteira já anda: do cliente à negociação no balcão.",
   "importante": false,
   "novidades": [
-    "O computador prepara a nova interface sozinho, quando está parado, e o \"Testar Beta\", no pé da barra lateral, abre na hora. Depois de cada atualização ela se prepara de novo do mesmo jeito.",
-    "Se você clicar antes de ela ficar pronta, a preparação começa na hora, o botão mostra \"Preparando Beta…\" e um aviso diz quando terminou. Na primeira vez pode levar meia hora, e dá para seguir trabalhando.",
-    "No Mac, a nova interface não chegava a ficar pronta. Corrigido."
+    "Na nova interface (\"Testar Beta\", no pé da barra lateral), a lista de Sessões filtra por período e situação e mostra o espaço em uso, e a sessão abre com as fotos, os dados do cliente e o botão de avisar o cliente.",
+    "A tela do cliente também funciona na nova interface: vai para o segundo monitor em tela cheia, mostra a foto sem marca d'água e alterna para a grade de fotos.",
+    "Na nova interface, a negociação no balcão (desconto, cortesia, parceiro) já se faz pelo menu da foto, e o QR do atendimento pelo WhatsApp aparece no canto da tela do cliente. A tecla I liga e desliga o QR."
   ],
-  "por_que_atualizar": "Para abrir a nova interface na hora, sem esperar a preparação."
+  "por_que_atualizar": "Para testar a sessão inteira na nova interface e nos dizer o que falta, pelo botão \"Relatar problema\" dela."
 }
