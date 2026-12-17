@@ -24,7 +24,7 @@ antes da prancheta.
 
 > Pranchetas de período, Espaço, menu da foto, sessão vazia e carregando **aprovadas pelo dono em 16/12/2026**
 > ("sim", no chat, depois de vê-las no canvas). Subindo e arrastando, aprovadas no mesmo dia.
-> As da fase 1B (balcão, monitor e tela do cliente) foram desenhadas em 17/12/2026 e esperam o ok.
+> As da fase 1B (balcão, monitor e tela do cliente) foram desenhadas e aprovadas em 17/12/2026 (#87).
 
 Os 16 gabaritos capturados em 16/12 têm, cada um, a prancheta da Beta ao lado.
 
@@ -52,8 +52,8 @@ Os 16 gabaritos capturados em 16/12 têm, cada um, a prancheta da Beta ao lado.
 | Dados do cliente (`SessaoCliente`) | `GabaritoSessaoCliente` | ✅ |
 | Negociação no balcão (`Balcao`): `Dialog` com os quatro tipos num `CardView` de duas colunas e o motivo | `GabaritoBalcao` | ✅ aprovada em 17/12 |
 | Negociação, já paga em outro site (`BalcaoParceiro`): `Select` do site, cupom, `NumberField::money` com a faixa ao lado | `GabaritoBalcaoParceiro` | ✅ aprovada em 17/12 |
-| Em qual monitor abrir a tela do cliente (`MonitorDoCliente`): `Dialog` com um cartão por monitor no `CardView`, `Kbd` e `Enter` | `GabaritoMonitorDoCliente` | ✅ aprovada em 17/12; o RavenRS já tem os monitores (#1368, #1375) |
-| Tela do cliente (`TelaDoCliente`): `ChildWindow` em tela cheia, `Image` inteira, nota, selo e o QR no canto | `GabaritoTelaDoCliente` | ✅ aprovada em 17/12; o RavenRS já tem a tela cheia no monitor (#1368) |
+| Em qual monitor abrir a tela do cliente (`MonitorDoCliente`): `Dialog` com um cartão por monitor no `CardView`, `Kbd` e `Enter` | `GabaritoMonitorDoCliente` | ✅ aprovada em 17/12; código na #90 |
+| Tela do cliente (`TelaDoCliente`): `ChildWindow` em tela cheia, `Image` inteira, nota, selo e o QR no canto | `GabaritoTelaDoCliente` | ✅ aprovada em 17/12; código na #90, sem o cartão do QR (parte 3 da 1B) |
 | Tela do cliente em grade (`TelaDoClienteGrade`): a mesma janela com `ImageGrid` numerada (4 por linha), nota, selo, foco e o QR | `GabaritoTelaDoClienteGrade` | ✅ aprovada em 17/12; o gabarito sai com o modo "Grade" gravado antes de abrir no `tela-do-cliente.json` do catálogo (`{"grade":true,"por_linha":4}`), sem passo novo no roteiro |
 | Importar fotos na sessão (`SessaoImportar`), `DropZone` | `GabaritoSessaoImportar` | ✅ o diálogo de entrada |
 | Nova sessão, etapa 3 (`NovaCliente`) e etapa 4 (`NovaAssociacoes`) | `GabaritoNovaCliente`, `GabaritoNovaAssociacoes` | ✅ |
@@ -149,8 +149,8 @@ Base: `sessoes/detalhe.rs` (15 mil linhas), `detalhe/menu_da_tira.rs`, `atendime
 | `Balcao` | Negociação no balcão: tipo em cartões (cortesia, desconto, outro site, outro), preço, site parceiro, cupom | `Dialog`, `CardView`/`Card` selecionável, `NumberField`, `Select`, `TextField` | foto que não subiu | — |
 | `CaixaFlutuante` | Caixa da negociação por cima da grade e da Revelação | `FloatingPanel`, `Receipt`, `KeyBar` | minimizado, compacto | ❓ `FloatingPanel` arrastável e sempre por cima |
 | `CaixaTelaCheia` | Cupom, foto em foco, pessoas, desconto, pagamento, vendas da sessão (F10) | `SplitPanes`, `Receipt`, `Image`, `NumberField`, `RadioGroup`, `DataGrid` | — | — |
-| `TelaDoCliente` | Segunda tela: a foto grande em fundo preto, numeração, grade para o cliente, QR | `ChildWindow`, `Image`, `Grid`, `Rating`, `Badge`, `Barcode` | foto (`TelaDoCliente`), grade com números (`TelaDoClienteGrade`) | ✅ componentes prontos: `ChildWindow::full_screen(id)` (RavenRS#1368); falta o código |
-| `MonitorDoCliente` | Em qual monitor a tela do cliente abre | `Dialog`, `CardView`, `Kbd` (o `RadioGroup` não mostra o desenho do monitor) | um monitor (abre direto), o da última vez marcado | ✅ componentes prontos: `Windows::screen_info` com nome e `ScreenId` para lembrar, `screen_of` para "onde está o app" (RavenRS#1368, #1375); falta o código |
+| `TelaDoCliente` | Segunda tela: a foto grande em fundo preto, numeração, grade para o cliente, QR | `ChildWindow`, `Image`, `Grid`, `Rating`, `Badge`, `Barcode` | foto (`TelaDoCliente`), grade com números (`TelaDoClienteGrade`) | ✅ código na #90 (foto única e grade); o QR no canto vem com a parte 3 da 1B |
+| `MonitorDoCliente` | Em qual monitor a tela do cliente abre | `Dialog`, `CardView`, `Kbd` (o `RadioGroup` não mostra o desenho do monitor) | um monitor (abre direto), o da última vez marcado | ✅ componentes prontos: `Windows::screen_info` com nome e `ScreenId` para lembrar, `screen_of` para "onde está o app" (RavenRS#1368, #1375); código na #90 |
 
 ## 4. Revelação (os parâmetros, "Lightroom")
 
