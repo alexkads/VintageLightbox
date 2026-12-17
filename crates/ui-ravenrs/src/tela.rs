@@ -763,6 +763,18 @@ impl Beta {
     }
 }
 
+/// O diálogo dos dados do cliente da sessão aberta, por cima de tudo; nada sem sessão.
+struct DialogoDaSessao(Option<TelaDaSessao>);
+
+impl View for DialogoDaSessao {
+    fn build(&self, cx: &mut BuildCx<'_>) -> NodeId {
+        match &self.0 {
+            Some(tela) => cx.child(&tela.dialogo_do_cliente()),
+            None => cx.empty(),
+        }
+    }
+}
+
 /// O filtro da lista: a busca, o período e a aba da situação (0 é "Todas").
 fn criterio(busca: String, periodo: Option<DateRange>, aba: usize) -> Criterio {
     Criterio {
@@ -897,6 +909,7 @@ impl Component for Beta {
                 self.barra_de_rodape(),
                 self.relator.clone(),
                 self.espaco.dialogo(),
+                DialogoDaSessao(self.sessao.get()),
                 Toaster::new(self.toasts.clone()).bottom_inset(StatusBar::HEIGHT),
             ))
             .spacing(0.0)

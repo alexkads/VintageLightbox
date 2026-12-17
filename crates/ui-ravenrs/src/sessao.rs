@@ -33,9 +33,11 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use biblioteca_core::acervo::{self, Contagens, Estado, Filtro};
+use biblioteca_core::dados_do_cliente::{self, Campo, DadosDoCliente, Modo};
 use biblioteca_core::dinheiro;
 use domain::services::pos_venda::{
-    EstadoDaFotoNoSite, EstadoNoBalcao, FotoDaGaleria, GaleriaAberta, MudancaDaFoto,
+    EntregaNoCanal, EstadoDaFotoNoSite, EstadoNoBalcao, FotoDaGaleria, GaleriaAberta,
+    MudancaDaFoto, MudancaDaGaleria,
 };
 use ravenrs::prelude::*;
 
@@ -71,6 +73,10 @@ pub trait PortaDaSessao: Send + Sync {
     fn miniatura(&self, foto_id: &str) -> Result<Vec<u8>, String>;
     fn mudar(&self, foto_id: &str, mudanca: &MudancaDaFoto) -> Result<(), String>;
     fn link(&self, galeria_id: &str) -> Result<String, String>;
+    /// Muda título, e-mail ou WhatsApp da sessão (`PosVendaApi::atualizar_galeria`).
+    fn atualizar(&self, galeria_id: &str, mudanca: &MudancaDaGaleria) -> Result<(), String>;
+    /// Manda o "suas fotos estão prontas" (`PosVendaApi::avisar_fotos_prontas`).
+    fn avisar(&self, galeria_id: &str) -> Result<Vec<EntregaNoCanal>, String>;
 }
 
 /// A porta de verdade: o mesmo cliente do site da lista, no tokio da Beta.
@@ -117,6 +123,16 @@ impl PortaDaSessao for PortaDoSite {
         self.com_sessao(async |s| self.api.link_da_galeria(s, galeria_id).await)
             .map(|l| l.url)
     }
+
+    fn atualizar(&self, galeria_id: &str, mudanca: &MudancaDaGaleria) -> Result<(), String> {
+        use domain::services::pos_venda::PosVendaApi as _;
+        self.com_sessao(async |s| self.api.atualizar_galeria(s, galeria_id, mudanca).await)
+    }
+
+    fn avisar(&self, galeria_id: &str) -> Result<Vec<EntregaNoCanal>, String> {
+        use domain::services::pos_venda::PosVendaApi as _;
+        self.com_sessao(async |s| self.api.avisar_fotos_prontas(s, galeria_id).await)
+    }
 }
 
 /// A porta de quando não há site: tudo responde que precisa dele.
@@ -135,6 +151,75 @@ impl PortaDaSessao for SemSite {
     }
     fn link(&self, _: &str) -> Result<String, String> {
         Err(SEM_INTERNET.to_owned())
+    }
+    fn atualizar(&self, _: &str, _: &MudancaDaGaleria) -> Result<(), String> {
+        Err(SEM_INTERNET.to_owned())
+    }
+    fn avisar(&self, _: &str) -> Result<Vec<EntregaNoCanal>, String> {
+        Err(SEM_INTERNET.to_owned())
+    }
+}
+
+/// Por que o diálogo dos dados do cliente está aberto: os três motivos do app de sempre.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Motivo {
+    /// O lápis do título ou "Dados do cliente".
+    Editar,
+    /// "Copiar link" numa sessão sem e-mail: gravado, segue para o link.
+    ParaOLink,
+    /// "Avisar cliente" numa sessão sem e-mail: gravado, segue para o aviso.
+    ParaAvisar,
+}
+
+/// O que a thread devolve ao diálogo: aberto ou fechado, a recusa e se está gravando.
+#[derive(Clone, Debug, Default)]
+struct EstadoDoFormulario {
+    motivo: Option<Motivo>,
+    recusa: Option<(Campo, String)>,
+    gravando: bool,
+}
+
+/// O que o "Avisar cliente" diz depois de avisar: o `resumo_do_aviso` do app de sempre
+/// (`ui-gpui/src/sessoes/qr_do_bot.rs`), lido do comportamento sem mudar o código de lá.
+pub fn resumo_do_aviso(email: &str, canais: &[EntregaNoCanal]) -> (String, Vec<String>) {
+    let mut por: Vec<&str> = vec!["e-mail"];
+    por.extend(
+        canais
+            .iter()
+            .filter(|c| c.enviado)
+            .map(|c| nome_do_canal(&c.canal)),
+    );
+    let lista = match por.split_last() {
+        Some((ultimo, antes)) if !antes.is_empty() => format!("{} e {ultimo}", antes.join(", ")),
+        _ => por[0].to_owned(),
+    };
+    let sucesso = if email.is_empty() {
+        format!("Aviso enviado por {lista}.")
+    } else {
+        format!("Aviso enviado por {lista} ({email}).")
+    };
+    let falhas = canais
+        .iter()
+        .filter(|c| !c.enviado)
+        .map(|c| {
+            format!(
+                "{} ficou de fora: {}",
+                nome_do_canal(&c.canal),
+                c.motivo.as_deref().unwrap_or("sem motivo informado")
+            )
+        })
+        .collect();
+    (sucesso, falhas)
+}
+
+fn nome_do_canal(canal: &str) -> &str {
+    match canal {
+        "whatsapp" => "WhatsApp",
+        "instagram" => "Instagram",
+        "telegram" => "Telegram",
+        "messenger" => "Messenger",
+        "web" => "o chat do site",
+        outro => outro,
     }
 }
 
@@ -200,6 +285,14 @@ pub struct TelaDaSessao {
     selecao: State<BTreeSet<usize>>,
     /// O tamanho das miniaturas (`ZoomControl`).
     zoom: State<ZoomView>,
+    /// O diálogo dos dados do cliente: o que a thread do site mexe.
+    formulario: Arc<Mutex<EstadoDoFormulario>>,
+    /// Os campos do diálogo.
+    campo_titulo: State<String>,
+    campo_email: State<String>,
+    campo_whatsapp: State<String>,
+    /// O "Avisar cliente" esperando o site.
+    avisando: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl std::fmt::Debug for TelaDaSessao {
@@ -245,6 +338,11 @@ impl TelaDaSessao {
             link_a_copiar: Arc::default(),
             recorte: State::new(0),
             selecao: State::new(BTreeSet::new()),
+            formulario: Arc::default(),
+            campo_titulo: State::new(String::new()),
+            campo_email: State::new(String::new()),
+            campo_whatsapp: State::new(String::new()),
+            avisando: Arc::default(),
             zoom: State::new(ZoomView {
                 scale: 1.0,
                 fit: false,
@@ -407,8 +505,24 @@ impl TelaDaSessao {
         });
     }
 
-    /// Copia o link da galeria do cliente para a área de transferência.
+    /// A sessão aberta tem e-mail, o que o link e o aviso exigem? O WhatsApp não conta: o
+    /// link entra na conta do e-mail, e o aviso vai por e-mail (o app de sempre).
+    pub fn tem_email(&self) -> bool {
+        self.galeria()
+            .is_some_and(|g| dados_do_cliente::tem_email(g.galeria.email.as_deref()))
+    }
+
+    /// Copia o link da galeria do cliente para a área de transferência. Sem e-mail, pede o
+    /// e-mail antes (o fim da sessão, como no app de sempre).
     pub fn copiar_link(&self) {
+        if self.galeria().is_some() && !self.tem_email() {
+            self.abrir_formulario(Motivo::ParaOLink);
+            return;
+        }
+        self.pedir_o_link();
+    }
+
+    fn pedir_o_link(&self) {
         let (porta, avisos, acordar, id) = (
             self.porta.clone(),
             self.avisos.clone(),
@@ -438,6 +552,317 @@ impl TelaDaSessao {
 }
 
 impl TelaDaSessao {
+    /// 📧 "Avisar cliente": o site escreve e manda; a Beta só pede. Sem e-mail, pede o e-mail.
+    pub fn avisar_cliente(&self) {
+        if self.galeria().is_none() || self.avisando.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        if !self.tem_email() {
+            self.abrir_formulario(Motivo::ParaAvisar);
+            return;
+        }
+        let email = self
+            .galeria()
+            .and_then(|g| g.galeria.email)
+            .unwrap_or_default();
+        self.avisando
+            .store(true, std::sync::atomic::Ordering::Release);
+        (self.acordar)();
+        let (porta, avisos, acordar, avisando, id) = (
+            self.porta.clone(),
+            self.avisos.clone(),
+            self.acordar.clone(),
+            self.avisando.clone(),
+            self.galeria_id.clone(),
+        );
+        std::thread::spawn(move || {
+            match porta.avisar(&id) {
+                Ok(canais) => {
+                    let (sucesso, falhas) = resumo_do_aviso(email.trim(), &canais);
+                    Self::avisar(&avisos, "Cliente avisado", sucesso, Tone::Success);
+                    for falha in falhas {
+                        Self::avisar(&avisos, "Um canal ficou de fora", falha, Tone::Warning);
+                    }
+                }
+                Err(erro) => {
+                    tracing::warn!(%erro, "o site não mandou o aviso da Beta");
+                    Self::avisar(&avisos, "O aviso não saiu", explicar(&erro), Tone::Danger);
+                }
+            }
+            avisando.store(false, std::sync::atomic::Ordering::Release);
+            acordar();
+        });
+    }
+
+    /// ✏️ Abre o diálogo dos dados do cliente, com o que a sessão tem hoje.
+    pub fn abrir_formulario(&self, motivo: Motivo) {
+        let galeria = self.galeria().map(|g| g.galeria);
+        self.campo_titulo.set(
+            galeria
+                .as_ref()
+                .map_or_else(|| self.titulo.clone(), |g| g.titulo.clone()),
+        );
+        self.campo_email.set(
+            galeria
+                .as_ref()
+                .and_then(|g| g.email.clone())
+                .unwrap_or_default(),
+        );
+        self.campo_whatsapp.set(
+            galeria
+                .as_ref()
+                .and_then(|g| g.whatsapp.clone())
+                .unwrap_or_default(),
+        );
+        if let Ok(mut f) = self.formulario.lock() {
+            *f = EstadoDoFormulario {
+                motivo: Some(motivo),
+                ..EstadoDoFormulario::default()
+            };
+        }
+        (self.acordar)();
+    }
+
+    fn fechar_formulario(&self) {
+        if let Ok(mut f) = self.formulario.lock() {
+            *f = EstadoDoFormulario::default();
+        }
+        (self.acordar)();
+    }
+
+    fn estado_do_formulario(&self) -> EstadoDoFormulario {
+        self.formulario
+            .lock()
+            .map(|f| f.clone())
+            .unwrap_or_default()
+    }
+
+    /// Grava o diálogo: confere pelas regras do `biblioteca-core` (as do site), manda só o
+    /// que mudou, relê a sessão e segue para o link ou o aviso, se foi por eles que abriu.
+    pub fn gravar_formulario(&self) {
+        let estado = self.estado_do_formulario();
+        let Some(motivo) = estado.motivo else { return };
+        if estado.gravando {
+            return;
+        }
+        let modo = if motivo == Motivo::Editar {
+            Modo::Editar
+        } else {
+            Modo::PedirEmail
+        };
+        let novo = match dados_do_cliente::conferir(
+            modo,
+            &self.campo_titulo.get(),
+            &self.campo_email.get(),
+            &self.campo_whatsapp.get(),
+        ) {
+            Ok(novo) => novo,
+            Err(recusa) => {
+                if let Ok(mut f) = self.formulario.lock() {
+                    f.recusa = Some((recusa.campo, recusa.frase.to_owned()));
+                }
+                (self.acordar)();
+                return;
+            }
+        };
+        let atual = self
+            .galeria()
+            .map(|g| DadosDoCliente {
+                titulo: g.galeria.titulo,
+                email: g.galeria.email,
+                whatsapp: g.galeria.whatsapp,
+            })
+            .unwrap_or_default();
+        let mudancas = dados_do_cliente::mudancas(&atual, &novo);
+        if mudancas.vazia() {
+            self.fechar_formulario();
+            match motivo {
+                Motivo::Editar => {}
+                Motivo::ParaOLink => self.pedir_o_link(),
+                Motivo::ParaAvisar => self.avisar_cliente(),
+            }
+            return;
+        }
+        if let Ok(mut f) = self.formulario.lock() {
+            f.gravando = true;
+            f.recusa = None;
+        }
+        (self.acordar)();
+        let mudanca = MudancaDaGaleria {
+            titulo: mudancas.titulo,
+            email: mudancas.email,
+            whatsapp: mudancas.whatsapp,
+            ..MudancaDaGaleria::default()
+        };
+        let tela = Seguir {
+            porta: self.porta.clone(),
+            carga: self.carga.clone(),
+            formulario: self.formulario.clone(),
+            avisos: self.avisos.clone(),
+            acordar: self.acordar.clone(),
+            id: self.galeria_id.clone(),
+        };
+        let depois = self.depois_de_gravar(motivo);
+        std::thread::spawn(move || {
+            let gravou = tela.gravar(&mudanca);
+            if gravou {
+                depois();
+            }
+        });
+    }
+
+    /// O que segue ao gravar: nada, o link ou o aviso. Roda na thread, depois de a sessão
+    /// relida já ter o e-mail.
+    fn depois_de_gravar(&self, motivo: Motivo) -> Box<dyn FnOnce() + Send> {
+        match motivo {
+            Motivo::Editar => Box::new(|| {}),
+            Motivo::ParaOLink => {
+                let (porta, avisos, acordar, copiar, id) = (
+                    self.porta.clone(),
+                    self.avisos.clone(),
+                    self.acordar.clone(),
+                    self.link_a_copiar.clone(),
+                    self.galeria_id.clone(),
+                );
+                Box::new(move || {
+                    match porta.link(&id) {
+                        Ok(url) => {
+                            if let Ok(mut c) = copiar.lock() {
+                                *c = Some(url);
+                            }
+                        }
+                        Err(erro) => Self::avisar(
+                            &avisos,
+                            "Não foi possível copiar o link",
+                            explicar(&erro),
+                            Tone::Danger,
+                        ),
+                    }
+                    acordar();
+                })
+            }
+            Motivo::ParaAvisar => {
+                let (porta, avisos, acordar, avisando, id, email) = (
+                    self.porta.clone(),
+                    self.avisos.clone(),
+                    self.acordar.clone(),
+                    self.avisando.clone(),
+                    self.galeria_id.clone(),
+                    self.campo_email.get().trim().to_owned(),
+                );
+                Box::new(move || {
+                    avisando.store(true, std::sync::atomic::Ordering::Release);
+                    acordar();
+                    match porta.avisar(&id) {
+                        Ok(canais) => {
+                            let (sucesso, falhas) = resumo_do_aviso(&email, &canais);
+                            Self::avisar(&avisos, "Cliente avisado", sucesso, Tone::Success);
+                            for falha in falhas {
+                                Self::avisar(
+                                    &avisos,
+                                    "Um canal ficou de fora",
+                                    falha,
+                                    Tone::Warning,
+                                );
+                            }
+                        }
+                        Err(erro) => {
+                            Self::avisar(&avisos, "O aviso não saiu", explicar(&erro), Tone::Danger)
+                        }
+                    }
+                    avisando.store(false, std::sync::atomic::Ordering::Release);
+                    acordar();
+                })
+            }
+        }
+    }
+
+    /// O diálogo dos dados do cliente (prancheta `SessaoCliente`); não desenha nada fechado.
+    pub fn dialogo_do_cliente(&self) -> Dialog {
+        let estado = self.estado_do_formulario();
+        let motivo = estado.motivo.unwrap_or(Motivo::Editar);
+        let (titulo, dica, gravar) = match motivo {
+            Motivo::Editar => (
+                "Dados do cliente",
+                "E-mail e WhatsApp podem ficar vazios agora: o link e o aviso pedem o e-mail no fim da sessão.",
+                "Gravar",
+            ),
+            Motivo::ParaOLink => (
+                "Falta o e-mail do cliente",
+                "O link que entra sem senha nasce do e-mail do cliente. O WhatsApp é opcional.",
+                "Gravar e gerar o link",
+            ),
+            Motivo::ParaAvisar => (
+                "Falta o e-mail do cliente",
+                "O aviso de fotos prontas vai por e-mail. O WhatsApp é opcional.",
+                "Gravar e avisar",
+            ),
+        };
+        let erro = |campo: Campo| {
+            estado
+                .recusa
+                .as_ref()
+                .filter(|(c, _)| *c == campo)
+                .map(|(_, frase)| frase.clone())
+        };
+        let mut email = FormField::new(
+            "E-mail do cliente",
+            TextField::new(self.campo_email.binding()).placeholder("maria@exemplo.com"),
+        )
+        .error_text(erro(Campo::Email));
+        if motivo != Motivo::Editar {
+            email = email.required();
+        }
+        let mut grupo = FormGroup::new().columns(1);
+        if motivo == Motivo::Editar {
+            grupo = grupo.field(
+                FormField::new("Título", TextField::new(self.campo_titulo.binding()))
+                    .required()
+                    .error_text(erro(Campo::Titulo)),
+            );
+        }
+        grupo = grupo.field(email).field(
+            FormField::new(
+                "WhatsApp",
+                MaskedField::new(self.campo_whatsapp.binding(), "(99) 99999-9999")
+                    .placeholder("(47) 99999-8888"),
+            )
+            .error_text(erro(Campo::Whatsapp)),
+        );
+        let (cancelar, confirmar) = (self.clone(), self.clone());
+        let rodape = HStack::new((
+            Spacer::new(),
+            Button::new("Cancelar")
+                .style(ButtonStyle::Secondary)
+                .disabled(estado.gravando)
+                .on_click(move || cancelar.fechar_formulario()),
+            Button::new(gravar)
+                .loading(estado.gravando)
+                .disabled(estado.gravando)
+                .on_click(move || confirmar.gravar_formulario()),
+        ))
+        .spacing(8.0)
+        .align(Align::Center);
+        let (aberto_ler, aberto_fechar) = (self.formulario.clone(), self.clone());
+        let aberto = Binding::new(
+            move || aberto_ler.lock().is_ok_and(|f| f.motivo.is_some()),
+            move |abrir: bool| {
+                if !abrir {
+                    aberto_fechar.fechar_formulario();
+                }
+            },
+        );
+        Dialog::new(aberto, titulo)
+            .description(dica)
+            .width(460.0)
+            .close_label("Fechar")
+            .content(
+                VStack::new((FormLayout::new().columns(1).group(grupo), rodape))
+                    .spacing(16.0)
+                    .align(Align::Stretch),
+            )
+    }
+
     /// O link que chegou do site e ainda não foi copiado (esvazia).
     fn tirar_link(&self) -> Option<String> {
         self.link_a_copiar.lock().ok().and_then(|mut l| l.take())
@@ -520,8 +945,8 @@ impl TelaDaSessao {
     }
 
     /// O cabeçalho da prancheta `Sessao`: a volta, o título, o aviso de sem e-mail e as ações.
-    /// Atendimento, Dados do cliente e Avisar cliente gravam no site: chegam nas fases
-    /// seguintes, e até lá aparecem como no app, desligados.
+    /// O título abre os dados do cliente (lápis); "Avisar cliente" pede o aviso ao site. O
+    /// Atendimento chega numa fase seguinte e aparece como no app, desligado.
     pub fn cabecalho<V: Fn() + 'static, P: Fn() + 'static>(
         &self,
         ao_voltar: V,
@@ -548,15 +973,24 @@ impl TelaDaSessao {
             selos.push(Box::new(Badge::new("Expirada").tone(Tone::Danger)));
         }
         let tela = self.clone();
+        let (pelo_titulo, pelos_dados, aviso) = (self.clone(), self.clone(), self.clone());
+        let titulo = galeria
+            .as_ref()
+            .map_or_else(|| self.titulo.clone(), |g| g.galeria.titulo.clone());
+        let avisando = self.avisando.load(std::sync::atomic::Ordering::Acquire);
         HStack::new((
             SidebarTrigger::new(barra),
             IconButton::new(IconName::ChevronLeft)
                 .label("Voltar às sessões")
                 .style(ButtonStyle::Ghost)
                 .on_click(ao_voltar),
-            Text::new(self.titulo.clone())
-                .style(TextStyle::Headline)
-                .truncate(),
+            // O título é o lápis dos dados do cliente, como no app de sempre.
+            Button::new(titulo)
+                .style(ButtonStyle::Ghost)
+                .size(ButtonSize::Small)
+                .icon(IconName::Pencil)
+                .disabled(galeria.is_none())
+                .on_click(move || pelo_titulo.abrir_formulario(Motivo::Editar)),
             HStack::new(selos).spacing(6.0).align(Align::Center),
             Spacer::new(),
             Button::new("Atendimento")
@@ -566,17 +1000,25 @@ impl TelaDaSessao {
             Button::new("Dados do cliente")
                 .style(ButtonStyle::Secondary)
                 .size(ButtonSize::Small)
-                .disabled(true),
+                .disabled(galeria.is_none())
+                .on_click(move || pelos_dados.abrir_formulario(Motivo::Editar)),
             Button::new("Copiar link")
                 .style(ButtonStyle::Secondary)
                 .size(ButtonSize::Small)
                 .icon(IconName::Link)
                 .disabled(galeria.is_none())
                 .on_click(move || tela.copiar_link()),
-            Button::new("Avisar cliente")
-                .style(ButtonStyle::Secondary)
-                .size(ButtonSize::Small)
-                .disabled(true),
+            Button::new(if avisando {
+                "Avisando…"
+            } else {
+                "Avisar cliente"
+            })
+            .style(ButtonStyle::Secondary)
+            .size(ButtonSize::Small)
+            .icon(IconName::Send)
+            .loading(avisando)
+            .disabled(galeria.is_none() || avisando)
+            .on_click(move || aviso.avisar_cliente()),
             Button::new("Projeção da sessão")
                 .style(ButtonStyle::Secondary)
                 .size(ButtonSize::Small)
@@ -1106,6 +1548,64 @@ impl View for Teclas {
     }
 }
 
+/// O que a thread que grava os dados do cliente leva: a porta e os estados que ela mexe.
+struct Seguir {
+    porta: Arc<dyn PortaDaSessao>,
+    carga: Arc<Mutex<Carga>>,
+    formulario: Arc<Mutex<EstadoDoFormulario>>,
+    avisos: Arc<Mutex<Vec<Aviso>>>,
+    acordar: Arc<dyn Fn() + Send + Sync>,
+    id: String,
+}
+
+impl Seguir {
+    /// Grava no site; deu certo, relê a sessão e fecha o diálogo. Recusado, a frase vai
+    /// para o campo do e-mail (o `422` do site é sobre ele) ou para o toast, e o diálogo fica
+    /// com o que foi digitado.
+    fn gravar(&self, mudanca: &MudancaDaGaleria) -> bool {
+        let resultado = self.porta.atualizar(&self.id, mudanca);
+        let gravou = resultado.is_ok();
+        match resultado {
+            Ok(()) => {
+                if let Ok(galeria) = self.porta.abrir(&self.id)
+                    && let Ok(mut c) = self.carga.lock()
+                {
+                    *c = Carga::Pronta(Box::new(galeria));
+                }
+                if let Ok(mut f) = self.formulario.lock() {
+                    *f = EstadoDoFormulario::default();
+                }
+                TelaDaSessao::avisar(
+                    &self.avisos,
+                    "Dados do cliente gravados",
+                    "O site já tem o que foi digitado.".to_owned(),
+                    Tone::Success,
+                );
+            }
+            Err(erro) => {
+                let frase = explicar(&erro);
+                let no_email = frase != SEM_INTERNET && erro.to_lowercase().contains("mail");
+                if let Ok(mut f) = self.formulario.lock() {
+                    f.gravando = false;
+                    if no_email {
+                        f.recusa = Some((Campo::Email, frase.clone()));
+                    }
+                }
+                if !no_email {
+                    TelaDaSessao::avisar(
+                        &self.avisos,
+                        "Os dados não foram gravados",
+                        frase,
+                        Tone::Danger,
+                    );
+                }
+            }
+        }
+        (self.acordar)();
+        gravou
+    }
+}
+
 /// As contagens dos recortes.
 fn contar(fotos: &[acervo::Foto]) -> Contagens {
     let mut a = acervo::Acervo::novo();
@@ -1153,9 +1653,19 @@ fn explicar(erro: &str) -> String {
     .iter()
     .any(|p| minusculo.contains(p))
     {
-        SEM_INTERNET.to_owned()
-    } else {
-        erro.to_owned()
+        return SEM_INTERNET.to_owned();
+    }
+    // "Erro de infraestrutura: o site respondeu 503 Service Unavailable: o e-mail não foi
+    // enviado: …" → só a frase do site, que é o que o balconista entende.
+    let frase = erro
+        .split_once("o site respondeu ")
+        .and_then(|(_, resto)| resto.split_once(": "))
+        .map_or(erro, |(_, frase)| frase)
+        .trim();
+    let mut letras = frase.chars();
+    match letras.next() {
+        Some(primeira) => primeira.to_uppercase().chain(letras).collect(),
+        None => erro.to_owned(),
     }
 }
 
@@ -1211,11 +1721,42 @@ pub mod testes {
     struct Gravadora {
         pedidos: Mutex<Vec<(String, MudancaDaFoto)>>,
         recusar: bool,
+        /// A galeria que o site tem: a releitura devolve o que foi gravado.
+        no_site: Mutex<Option<GaleriaAberta>>,
+        gravados: Mutex<Vec<MudancaDaGaleria>>,
+        avisos: Mutex<u32>,
+        canais: Vec<EntregaNoCanal>,
     }
 
     impl PortaDaSessao for Gravadora {
         fn abrir(&self, _: &str) -> Result<GaleriaAberta, String> {
-            Ok(galeria("Família Souza", None, 6))
+            let mut no_site = self.no_site.lock().unwrap();
+            Ok(no_site
+                .get_or_insert_with(|| galeria("Família Souza", None, 6))
+                .clone())
+        }
+        fn atualizar(&self, _: &str, mudanca: &MudancaDaGaleria) -> Result<(), String> {
+            if self.recusar {
+                return Err("error sending request: connection refused".into());
+            }
+            self.gravados.lock().unwrap().push(mudanca.clone());
+            let mut no_site = self.no_site.lock().unwrap();
+            if let Some(g) = no_site.as_mut() {
+                if let Some(titulo) = &mudanca.titulo {
+                    g.galeria.titulo = titulo.clone();
+                }
+                if let Some(email) = &mudanca.email {
+                    g.galeria.email = email.clone();
+                }
+                if let Some(whatsapp) = &mudanca.whatsapp {
+                    g.galeria.whatsapp = whatsapp.clone();
+                }
+            }
+            Ok(())
+        }
+        fn avisar(&self, _: &str) -> Result<Vec<EntregaNoCanal>, String> {
+            *self.avisos.lock().unwrap() += 1;
+            Ok(self.canais.clone())
         }
         fn miniatura(&self, _: &str) -> Result<Vec<u8>, String> {
             Err("sem miniatura no teste".into())
@@ -1325,6 +1866,122 @@ pub mod testes {
         assert!(!visiveis.iter().any(|f| f.id == "f2"));
     }
 
+    #[test]
+    fn editar_o_titulo_manda_so_o_titulo_e_a_sessao_relida_mostra() {
+        let porta = Arc::new(Gravadora::default());
+        let tela = aberta(porta.clone());
+        tela.abrir_formulario(Motivo::Editar);
+        assert_eq!(tela.campo_titulo.get(), "Família Souza");
+        tela.campo_titulo.set("Família Souza Lima".into());
+        tela.gravar_formulario();
+        esperar(|| tela.estado_do_formulario().motivo.is_none());
+        let gravados = porta.gravados.lock().unwrap().clone();
+        assert_eq!(gravados.len(), 1);
+        assert_eq!(gravados[0].titulo.as_deref(), Some("Família Souza Lima"));
+        assert_eq!(gravados[0].email, None, "o e-mail não mudou e não vai");
+        assert_eq!(tela.galeria().unwrap().galeria.titulo, "Família Souza Lima");
+    }
+
+    #[test]
+    fn email_pela_metade_e_recusado_no_campo_sem_ir_ao_site() {
+        let porta = Arc::new(Gravadora::default());
+        let tela = aberta(porta.clone());
+        tela.abrir_formulario(Motivo::Editar);
+        tela.campo_email.set("ana@x".into());
+        tela.gravar_formulario();
+        let estado = tela.estado_do_formulario();
+        assert_eq!(estado.motivo, Some(Motivo::Editar), "fica aberto");
+        assert_eq!(estado.recusa.map(|r| r.0), Some(Campo::Email));
+        assert!(porta.gravados.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn avisar_sem_email_pede_o_email_grava_e_avisa() {
+        let porta = Arc::new(Gravadora {
+            canais: vec![EntregaNoCanal {
+                canal: "whatsapp".into(),
+                enviado: false,
+                motivo: Some("fora da janela de 24 horas".into()),
+            }],
+            ..Gravadora::default()
+        });
+        let tela = aberta(porta.clone());
+        tela.avisar_cliente();
+        assert_eq!(tela.estado_do_formulario().motivo, Some(Motivo::ParaAvisar));
+        assert_eq!(*porta.avisos.lock().unwrap(), 0, "sem e-mail não avisa");
+        tela.campo_email.set(" ana@x.com ".into());
+        tela.gravar_formulario();
+        esperar(|| *porta.avisos.lock().unwrap() == 1);
+        esperar(|| tela.avisos_pendentes().len() >= 3);
+        let avisos = tela.avisos_pendentes();
+        assert!(
+            avisos
+                .iter()
+                .any(|a| a.texto == "Aviso enviado por e-mail (ana@x.com).")
+        );
+        assert!(
+            avisos
+                .iter()
+                .any(|a| a.tom == Tone::Warning && a.texto.starts_with("WhatsApp ficou de fora"))
+        );
+        assert!(tela.tem_email());
+    }
+
+    #[test]
+    fn sem_internet_o_formulario_fica_com_o_que_foi_digitado() {
+        let porta = Arc::new(Gravadora {
+            recusar: true,
+            ..Gravadora::default()
+        });
+        let tela = aberta(porta);
+        tela.abrir_formulario(Motivo::Editar);
+        tela.campo_whatsapp.set("(47) 99999-8888".into());
+        tela.gravar_formulario();
+        esperar(|| !tela.estado_do_formulario().gravando);
+        assert_eq!(tela.estado_do_formulario().motivo, Some(Motivo::Editar));
+        assert_eq!(tela.campo_whatsapp.get(), "(47) 99999-8888");
+        esperar(|| !tela.avisos_pendentes().is_empty());
+        assert_eq!(tela.avisos_pendentes()[0].texto, SEM_INTERNET);
+    }
+
+    #[test]
+    fn o_erro_do_site_vira_so_a_frase_dele() {
+        assert_eq!(
+            explicar(
+                "Erro de infraestrutura: o site respondeu 503 Service Unavailable: o e-mail nao foi enviado: domínio reservado"
+            ),
+            "O e-mail nao foi enviado: domínio reservado"
+        );
+        assert_eq!(
+            explicar("error sending request: connection refused"),
+            SEM_INTERNET
+        );
+        assert_eq!(
+            explicar("informe o e-mail do cliente"),
+            "Informe o e-mail do cliente"
+        );
+    }
+
+    #[test]
+    fn o_resumo_do_aviso_e_o_do_app_de_sempre() {
+        let canal = |nome: &str, enviado: bool| EntregaNoCanal {
+            canal: nome.into(),
+            enviado,
+            motivo: None,
+        };
+        let (sucesso, falhas) = resumo_do_aviso(
+            "ana@x.com",
+            &[canal("whatsapp", true), canal("instagram", true)],
+        );
+        assert_eq!(
+            sucesso,
+            "Aviso enviado por e-mail, WhatsApp e Instagram (ana@x.com)."
+        );
+        assert!(falhas.is_empty());
+        let (_, falhas) = resumo_do_aviso("", &[canal("telegram", false)]);
+        assert_eq!(falhas, ["Telegram ficou de fora: sem motivo informado"]);
+    }
+
     /// 🌐 A porta de verdade contra a pilha local: abre a sessão, desce uma miniatura, dá nota 3,
     /// reabre e confere que ficou. Ignorado sem a pilha; para rodar:
     ///
@@ -1358,6 +2015,43 @@ pub mod testes {
             .mudar(&primeira, &mudanca_de_nota(None))
             .expect("tirar a nota");
         assert_eq!(nota, Some(3), "reabrir a sessão mantém a nota");
+        // Os dados do cliente e o aviso (#84): grava, relê, avisa e devolve como estava.
+        let antes = reaberta.galeria.clone();
+        porta
+            .atualizar(
+                &galeria,
+                &MudancaDaGaleria {
+                    titulo: Some(format!("{} (teste)", antes.titulo)),
+                    email: Some(Some("cliente.teste@exemplo.com".into())),
+                    whatsapp: Some(Some("(47) 99999-8888".into())),
+                    ..MudancaDaGaleria::default()
+                },
+            )
+            .expect("gravar os dados do cliente");
+        let gravada = porta.abrir(&galeria).expect("reler").galeria;
+        assert_eq!(gravada.titulo, format!("{} (teste)", antes.titulo));
+        assert_eq!(gravada.email.as_deref(), Some("cliente.teste@exemplo.com"));
+        let aviso = porta.avisar(&galeria);
+        println!("aviso: {aviso:?}");
+        porta
+            .atualizar(
+                &galeria,
+                &MudancaDaGaleria {
+                    titulo: Some(antes.titulo.clone()),
+                    email: Some(antes.email.clone()),
+                    whatsapp: Some(antes.whatsapp.clone()),
+                    ..MudancaDaGaleria::default()
+                },
+            )
+            .expect("devolver os dados");
+        // O site recebe o pedido; um destinatário de teste (exemplo.com) é barrado pela trava
+        // dele, que nunca manda e-mail a domínio reservado, e a frase é a que o toast mostra.
+        if let Err(erro) = aviso {
+            assert!(
+                explicar(&erro).starts_with("O e-mail nao foi enviado"),
+                "{erro}"
+            );
+        }
         // Sem e-mail o site recusa o link e diz por quê: é a frase que o toast mostra.
         match porta.link(&galeria) {
             Ok(url) => assert!(url.starts_with("http")),

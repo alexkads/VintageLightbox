@@ -228,6 +228,16 @@ fn capturas() {
         "beta-sessao",
         beta(Carga::SemSessao).com_sessao(sessao_aberta),
     ));
+    let com_dados = crate::sessao::TelaDaSessao::pronta(crate::sessao::testes::galeria(
+        "Família Souza",
+        None,
+        12,
+    ));
+    com_dados.abrir_formulario(crate::sessao::Motivo::Editar);
+    telas.push((
+        "beta-sessao-cliente",
+        beta(Carga::SemSessao).com_sessao(com_dados),
+    ));
     telas.push((
         "beta-sessao-vazia",
         beta(Carga::SemSessao).com_sessao(crate::sessao::TelaDaSessao::pronta(
