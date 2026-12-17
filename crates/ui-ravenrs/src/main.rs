@@ -8,6 +8,7 @@
 //! botão, fechando a janela, abrindo o app pelo atalho ou caindo. O roteiro
 //! das fases está em `docs/13-MIGRACAO-RAVENRS.md`.
 
+mod balcao;
 #[cfg(test)]
 mod captura;
 mod cliente;

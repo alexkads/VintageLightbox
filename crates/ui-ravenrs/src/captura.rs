@@ -287,6 +287,39 @@ fn capturas_da_tela_do_cliente(pasta: &std::path::Path, gpu: &GpuContext) {
     }
 }
 
+/// 🤝 As duas pranchetas da negociação (#92): a cortesia e o "já paga em outro site".
+fn capturas_do_balcao(pasta: &std::path::Path, gpu: &GpuContext) {
+    use crate::balcao::{FotoNegociavel, abertura};
+    use biblioteca_core::negociacao::Tipo;
+    for (nome, tipo) in [
+        ("beta-balcao", Tipo::Cortesia),
+        ("beta-balcao-parceiro", Tipo::Parceiro),
+    ] {
+        let mut galeria = crate::sessao::testes::galeria("Família Souza", None, 24);
+        galeria.fotos[0].estado = domain::services::pos_venda::EstadoDaFotoNoSite::LevadaNoBalcao;
+        let sessao = crate::sessao::TelaDaSessao::pronta(galeria);
+        for i in 0..24u32 {
+            let (w, h) = if i % 4 == 1 { (300, 400) } else { (400, 300) };
+            sessao.com_miniatura(&format!("f{i}"), degrade(w, h, 0.35 + (i % 5) as f32 * 0.1));
+        }
+        sessao.escolher(&[0]);
+        let foto = FotoNegociavel {
+            id: "f0".into(),
+            preco_negociado: None,
+            observacao: None,
+            preco_da_faixa: Some(4000),
+        };
+        sessao
+            .balcao
+            .abrir(abertura(&[foto], true).expect("uma foto"));
+        sessao.balcao.preencher(tipo, 0, None, "", "");
+        let imagem = desenhar(gpu, beta(Carga::SemSessao).com_sessao(sessao));
+        imagem
+            .save(pasta.join(format!("{nome}.png")))
+            .expect("gravar o PNG");
+    }
+}
+
 #[test]
 fn capturas() {
     let pago = PagoNoCaixa {
@@ -380,6 +413,7 @@ fn capturas() {
     ));
     if let (Some(pasta), Some(gpu)) = (&pasta, &gpu) {
         capturas_da_tela_do_cliente(pasta, gpu);
+        capturas_do_balcao(pasta, gpu);
     }
     for (nome, tela) in telas {
         match (&pasta, &gpu) {
