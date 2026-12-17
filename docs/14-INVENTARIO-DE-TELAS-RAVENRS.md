@@ -50,8 +50,8 @@ Os 16 gabaritos capturados em 16/12 têm, cada um, a prancheta da Beta ao lado.
 | Detalhes da sessão (`SessaoDetalhes`), `Popover` com `PropertyRow` | `GabaritoSessaoDetalhes` | ✅ |
 | Atendimento (`SessaoAtendimento`), `Sheet` à direita | `GabaritoSessaoAtendimento` | ✅ |
 | Dados do cliente (`SessaoCliente`) | `GabaritoSessaoCliente` | ✅ |
-| Negociação no balcão (`Balcao`): `Dialog` com os quatro tipos num `CardView` de duas colunas e o motivo | `GabaritoBalcao` | ✅ aprovada em 17/12 |
-| Negociação, já paga em outro site (`BalcaoParceiro`): `Select` do site, cupom, `NumberField::money` com a faixa ao lado | `GabaritoBalcaoParceiro` | ✅ aprovada em 17/12 |
+| Negociação no balcão (`Balcao`): `Dialog` com os quatro tipos num `CardView` de duas colunas e o motivo | `GabaritoBalcao` | ✅ aprovada em 17/12; código na #92 |
+| Negociação, já paga em outro site (`BalcaoParceiro`): `Select` do site, cupom, `NumberField::money` com a faixa ao lado | `GabaritoBalcaoParceiro` | ✅ aprovada em 17/12; código na #92 |
 | Em qual monitor abrir a tela do cliente (`MonitorDoCliente`): `Dialog` com um cartão por monitor no `CardView`, `Kbd` e `Enter` | `GabaritoMonitorDoCliente` | ✅ aprovada em 17/12; código na #90 |
 | Tela do cliente (`TelaDoCliente`): `ChildWindow` em tela cheia, `Image` inteira, nota, selo e o QR no canto | `GabaritoTelaDoCliente` | ✅ aprovada em 17/12; código na #90, sem o cartão do QR (parte 3 da 1B) |
 | Tela do cliente em grade (`TelaDoClienteGrade`): a mesma janela com `ImageGrid` numerada (4 por linha), nota, selo, foco e o QR | `GabaritoTelaDoClienteGrade` | ✅ aprovada em 17/12; o gabarito sai com o modo "Grade" gravado antes de abrir no `tela-do-cliente.json` do catálogo (`{"grade":true,"por_linha":4}`), sem passo novo no roteiro |

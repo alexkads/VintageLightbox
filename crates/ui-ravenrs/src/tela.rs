@@ -769,7 +769,10 @@ struct DialogoDaSessao(Option<TelaDaSessao>);
 impl View for DialogoDaSessao {
     fn build(&self, cx: &mut BuildCx<'_>) -> NodeId {
         match &self.0 {
-            Some(tela) => cx.child(&tela.dialogo_do_cliente()),
+            Some(tela) => cx.child(&VStack::new((
+                tela.dialogo_do_cliente(),
+                tela.dialogo_do_balcao(),
+            ))),
             None => cx.empty(),
         }
     }

@@ -37,10 +37,11 @@ use biblioteca_core::dados_do_cliente::{self, Campo, DadosDoCliente, Modo};
 use biblioteca_core::dinheiro;
 use domain::services::pos_venda::{
     EntregaNoCanal, EstadoDaFotoNoSite, EstadoNoBalcao, FotoDaGaleria, GaleriaAberta,
-    MudancaDaFoto, MudancaDaGaleria,
+    MudancaDaFoto, MudancaDaGaleria, Produto,
 };
 use ravenrs::prelude::*;
 
+use crate::balcao::{DialogoDoBalcao, FotoNegociavel, SO_A_LEVADA_SE_NEGOCIA};
 use crate::cliente::{FotoNaTela, Quadro, ReveladorDoMotor, TelaDoCliente};
 
 /// Os recortes da barra, na ordem do app de sempre (`detalhe.rs`, `FILTROS`).
@@ -82,6 +83,8 @@ pub trait PortaDaSessao: Send + Sync {
     /// A cópia de trabalho da foto, **sem a marca d'água**: o que a tela do cliente mostra
     /// (`PosVendaApi::copia_de_trabalho`).
     fn copia(&self, foto_id: &str) -> Result<Vec<u8>, String>;
+    /// As faixas de preço do site (`PosVendaApi::produtos`): o "preço da faixa" do balcão.
+    fn produtos(&self) -> Result<Vec<Produto>, String>;
 }
 
 /// A porta de verdade: o mesmo cliente do site da lista, no tokio da Beta.
@@ -143,6 +146,11 @@ impl PortaDaSessao for PortaDoSite {
         use domain::services::pos_venda::PosVendaApi as _;
         self.com_sessao(async |s| self.api.copia_de_trabalho(s, foto_id).await)
     }
+
+    fn produtos(&self) -> Result<Vec<Produto>, String> {
+        use domain::services::pos_venda::PosVendaApi as _;
+        self.com_sessao(async |s| self.api.produtos(s).await)
+    }
 }
 
 /// A porta de quando não há site: tudo responde que precisa dele.
@@ -169,6 +177,9 @@ impl PortaDaSessao for SemSite {
         Err(SEM_INTERNET.to_owned())
     }
     fn copia(&self, _: &str) -> Result<Vec<u8>, String> {
+        Err(SEM_INTERNET.to_owned())
+    }
+    fn produtos(&self) -> Result<Vec<Produto>, String> {
         Err(SEM_INTERNET.to_owned())
     }
 }
@@ -308,6 +319,10 @@ pub struct TelaDaSessao {
     avisando: Arc<std::sync::atomic::AtomicBool>,
     /// 🖥️ A tela do cliente desta sessão (#90).
     pub cliente: TelaDoCliente,
+    /// 🤝 A negociação no balcão (#92).
+    pub balcao: DialogoDoBalcao,
+    /// As faixas de preço do site, lidas com a sessão.
+    produtos: Arc<Mutex<Vec<Produto>>>,
 }
 
 impl std::fmt::Debug for TelaDaSessao {
@@ -369,6 +384,8 @@ impl TelaDaSessao {
             campo_whatsapp: State::new(String::new()),
             avisando: Arc::default(),
             cliente,
+            balcao: DialogoDoBalcao::default(),
+            produtos: Arc::default(),
             zoom: State::new(ZoomView {
                 scale: 1.0,
                 fit: false,
@@ -438,13 +455,20 @@ impl TelaDaSessao {
 
     /// Lê de novo a sessão do site.
     pub fn reler(&self) {
-        let (porta, carga, id, acordar) = (
+        let (porta, carga, id, acordar, produtos) = (
             self.porta.clone(),
             self.carga.clone(),
             self.galeria_id.clone(),
             self.acordar.clone(),
+            self.produtos.clone(),
         );
         std::thread::spawn(move || {
+            // As faixas mudam pouco: uma falha aqui só tira o "preço da faixa" do balcão.
+            if let Ok(lidos) = porta.produtos()
+                && let Ok(mut p) = produtos.lock()
+            {
+                *p = lidos;
+            }
             let lida = match porta.abrir(&id) {
                 Ok(galeria) => Carga::Pronta(Box::new(galeria)),
                 Err(erro) => Carga::Falhou(erro),
@@ -1438,13 +1462,19 @@ impl TelaDaSessao {
             sem_nota
         });
         let levada = foto.estado == Estado::LevadaNoBalcao;
+        let negociar = foto.negociavel().then(|| {
+            let (tela, id) = (self.clone(), foto.id.clone());
+            MenuItem::new("Negociação…")
+                .icon(IconName::Tag)
+                .on_select(move || tela.negociar(&id))
+        });
         let sinal = gesto(
             MenuItem::new("Levada no balcão").icon(IconName::CircleCheck),
             mudanca_de_levada(foto),
         )
         .shortcut("P")
         .checked(levada);
-        ContextMenu::new(conteudo)
+        let menu = ContextMenu::new(conteudo)
             .item(MenuItem::new(foto.arquivo.clone()).disabled(""))
             .item(
                 MenuItem::new("Revelar")
@@ -1476,14 +1506,17 @@ impl TelaDaSessao {
                 )
                 .shortcut("X")
                 .checked(foto.rejeitada),
-            )
-            .separator()
-            .item(
-                MenuItem::new("Excluir…")
-                    .icon(IconName::Trash2)
-                    .destructive()
-                    .disabled(FASE),
-            )
+            );
+        let menu = match negociar {
+            Some(item) => menu.item(item),
+            None => menu,
+        };
+        menu.separator().item(
+            MenuItem::new("Excluir…")
+                .icon(IconName::Trash2)
+                .destructive()
+                .disabled(FASE),
+        )
     }
 }
 
@@ -1549,7 +1582,7 @@ impl View for Teclas {
     fn build(&self, cx: &mut BuildCx<'_>) -> NodeId {
         use ravenrs::core::Key;
         // Com a pergunta do monitor na tela, `1`–`4` escolhem o monitor, e não dão nota.
-        if self.0.cliente.escolhendo.get() {
+        if self.0.cliente.escolhendo.get() || self.0.balcao.aberto() {
             return cx.empty();
         }
         for n in 1..=5_i16 {
@@ -1641,6 +1674,141 @@ impl Seguir {
         }
         (self.acordar)();
         gravou
+    }
+}
+
+impl TelaDaSessao {
+    /// 🤝 "Negociação…" sobre esta foto: as escolhidas, se ela está entre elas, ou só ela.
+    /// Entra só a levada no balcão (`acervo::Foto::negociavel`); a à venda fica de fora, e o
+    /// toast diz por quê — como o `pedir_negociacao` do app de sempre.
+    pub fn negociar(&self, foto_id: &str) {
+        let escolhidas = self.escolhidas();
+        let alvo: Vec<acervo::Foto> = if escolhidas.iter().any(|f| f.id == foto_id) {
+            escolhidas
+        } else {
+            self.visiveis()
+                .into_iter()
+                .filter(|f| f.id == foto_id)
+                .collect()
+        };
+        let a_venda = alvo
+            .iter()
+            .filter(|f| f.editavel() && !f.negociavel())
+            .count();
+        let galeria = self.galeria();
+        let produtos = self.produtos.lock().map(|p| p.clone()).unwrap_or_default();
+        let faixa = |id: &str| -> Option<i64> {
+            let produto = galeria
+                .as_ref()?
+                .fotos
+                .iter()
+                .find(|f| f.id == id)?
+                .produto_efetivo
+                .clone();
+            produtos
+                .iter()
+                .find(|p| p.id == produto)
+                .and_then(|p| dinheiro::ler_campo(&p.preco.replace('.', ",")))
+        };
+        let fotos: Vec<FotoNegociavel> = alvo
+            .iter()
+            .filter(|f| f.negociavel())
+            .map(|f| FotoNegociavel {
+                id: f.id.clone(),
+                preco_negociado: f.preco_negociado,
+                observacao: f.observacao.clone(),
+                preco_da_faixa: faixa(&f.id),
+            })
+            .collect();
+        let Some(abertura) = crate::balcao::abertura(&fotos, fotos.len() == 1) else {
+            if a_venda > 0 {
+                Self::avisar(
+                    &self.avisos,
+                    "Nada a negociar",
+                    SO_A_LEVADA_SE_NEGOCIA.to_owned(),
+                    Tone::Warning,
+                );
+                (self.acordar)();
+            }
+            return;
+        };
+        if a_venda > 0 {
+            Self::avisar(
+                &self.avisos,
+                "Fotos de fora",
+                format!(
+                    "{a_venda} foto(s) à venda ficaram de fora da negociação: só a levada se negocia — sinalize com P antes."
+                ),
+                Tone::Warning,
+            );
+        }
+        self.balcao.abrir(abertura);
+    }
+
+    /// Grava a negociação foto a foto, numa thread, e relê a sessão. Tudo certo, o diálogo
+    /// fecha; parte recusada, ele fica com a frase.
+    fn gravar_negociacao(
+        &self,
+        alvos: Vec<String>,
+        valor: Option<biblioteca_core::negociacao::Gravavel>,
+    ) {
+        let mudanca = crate::balcao::mudanca(valor.as_ref());
+        let removendo = valor.is_none();
+        let (porta, carga, id, acordar, avisos, envio) = (
+            self.porta.clone(),
+            self.carga.clone(),
+            self.galeria_id.clone(),
+            self.acordar.clone(),
+            self.avisos.clone(),
+            self.balcao.envio.clone(),
+        );
+        std::thread::spawn(move || {
+            let mut recusa = None;
+            let mut gravadas = 0;
+            for foto in &alvos {
+                match porta.mudar(foto, &mudanca) {
+                    Ok(()) => gravadas += 1,
+                    Err(erro) => recusa = Some(explicar(&erro)),
+                }
+            }
+            if gravadas > 0
+                && let Ok(galeria) = porta.abrir(&id)
+                && let Ok(mut c) = carga.lock()
+            {
+                *c = Carga::Pronta(Box::new(galeria));
+            }
+            if let Ok(mut e) = envio.lock() {
+                e.gravando = false;
+                match &recusa {
+                    None => *e = crate::balcao::Envio::default(),
+                    Some(frase) if gravadas > 0 => {
+                        e.erro = Some(format!("{} não mudaram: {frase}", alvos.len() - gravadas));
+                    }
+                    Some(frase) => e.erro = Some(frase.clone()),
+                }
+            }
+            if recusa.is_none() {
+                TelaDaSessao::avisar(
+                    &avisos,
+                    if removendo {
+                        "Negociação removida"
+                    } else {
+                        "Negociação gravada"
+                    },
+                    format!("{} foto(s) no site.", alvos.len()),
+                    Tone::Success,
+                );
+            }
+            acordar();
+        });
+    }
+
+    /// O diálogo da negociação (pranchetas `Balcao` e `BalcaoParceiro`).
+    pub fn dialogo_do_balcao(&self) -> impl View + use<> {
+        let tela = self.clone();
+        self.balcao.vista(Rc::new(move |alvos, valor| {
+            tela.gravar_negociacao(alvos, valor)
+        }))
     }
 }
 
@@ -1893,6 +2061,14 @@ pub mod testes {
         fn copia(&self, _: &str) -> Result<Vec<u8>, String> {
             Err("sem cópia no teste".into())
         }
+        fn produtos(&self) -> Result<Vec<Produto>, String> {
+            Ok(vec![Produto {
+                id: "p1".into(),
+                nome: "3 à 5 Pessoas".into(),
+                preco: "40.00".into(),
+                inativo: false,
+            }])
+        }
     }
 
     fn aberta(porta: Arc<Gravadora>) -> TelaDaSessao {
@@ -1911,6 +2087,88 @@ pub mod testes {
 
     fn foto(tela: &TelaDaSessao, id: &str) -> acervo::Foto {
         tela.fotos().into_iter().find(|f| f.id == id).unwrap()
+    }
+
+    /// A galeria de seis fotos com a primeira levada no balcão, na faixa `p1` (R$ 40,00).
+    fn com_uma_levada() -> Arc<Gravadora> {
+        let mut g = galeria("Família Souza", None, 6);
+        g.fotos[0].estado = EstadoDaFotoNoSite::LevadaNoBalcao;
+        for f in &mut g.fotos {
+            f.produto_efetivo = "p1".into();
+        }
+        Arc::new(Gravadora {
+            no_site: Mutex::new(Some(g)),
+            ..Gravadora::default()
+        })
+    }
+
+    #[test]
+    fn a_negociacao_da_levada_grava_pela_rota_da_foto_e_fecha() {
+        let porta = com_uma_levada();
+        let tela = aberta(porta.clone());
+        esperar(|| !tela.produtos.lock().unwrap().is_empty());
+        tela.negociar("f0");
+        assert!(tela.balcao.aberto());
+        tela.balcao.preencher(
+            biblioteca_core::negociacao::Tipo::Cortesia,
+            0,
+            None,
+            "",
+            "aniversário",
+        );
+        let gravavel = tela.balcao.pronto().expect("cortesia não pede nada");
+        tela.balcao.comecar();
+        tela.gravar_negociacao(vec!["f0".into()], Some(gravavel));
+        esperar(|| !tela.balcao.aberto());
+        let pedidos = porta.pedidos.lock().unwrap().clone();
+        assert_eq!(pedidos.len(), 1);
+        assert_eq!(pedidos[0].0, "f0");
+        assert_eq!(pedidos[0].1.preco_negociado, Some(Some("0.00".into())));
+        assert_eq!(
+            pedidos[0].1.observacao_da_negociacao,
+            Some(Some("Cortesia — aniversário".into()))
+        );
+        assert!(
+            tela.avisos_pendentes()
+                .iter()
+                .any(|a| a.titulo == "Negociação gravada")
+        );
+    }
+
+    #[test]
+    fn a_foto_a_venda_nao_abre_a_negociacao_e_o_toast_diz_por_que() {
+        let tela = aberta(com_uma_levada());
+        tela.negociar("f1");
+        assert!(!tela.balcao.aberto());
+        assert!(
+            tela.avisos_pendentes()
+                .iter()
+                .any(|a| a.texto == SO_A_LEVADA_SE_NEGOCIA)
+        );
+    }
+
+    #[test]
+    fn a_negociacao_recusada_pelo_site_fica_aberta_com_a_frase() {
+        let mut g = galeria("Família Souza", None, 3);
+        g.fotos[0].estado = EstadoDaFotoNoSite::LevadaNoBalcao;
+        let porta = Arc::new(Gravadora {
+            no_site: Mutex::new(Some(g)),
+            recusar: true,
+            ..Gravadora::default()
+        });
+        let tela = aberta(porta);
+        tela.negociar("f0");
+        tela.balcao.comecar();
+        tela.gravar_negociacao(
+            vec!["f0".into()],
+            biblioteca_core::negociacao::montar(&biblioteca_core::negociacao::Negociacao::default()).ok(),
+        );
+        esperar(|| !tela.balcao.envio.lock().unwrap().gravando);
+        assert!(tela.balcao.aberto(), "recusado, o diálogo fica");
+        assert_eq!(
+            tela.balcao.envio.lock().unwrap().erro.as_deref(),
+            Some(SEM_INTERNET)
+        );
     }
 
     #[test]
