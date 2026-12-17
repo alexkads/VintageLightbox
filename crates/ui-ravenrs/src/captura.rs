@@ -266,6 +266,11 @@ fn capturas_da_tela_do_cliente(pasta: &std::path::Path, gpu: &GpuContext) {
         fotos,
         foco: Some(0),
         posicao: Some((1, 24)),
+        // 📸 O QR do bot no canto, ligado como a sessão nasce (#94).
+        convite: Some(crate::bot::ConviteNaTela {
+            codigo: "RF-DBWS69".into(),
+            url: "https://recordarfotos.com.br/s/RF-DBWS69".into(),
+        }),
     };
     for (nome, grade) in [
         ("beta-tela-do-cliente", false),

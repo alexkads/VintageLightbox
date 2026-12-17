@@ -288,6 +288,8 @@ pub struct Quadro {
     pub foco: Option<usize>,
     /// A posição da foto em foco no recorte e o tamanho do recorte (o rodapé do operador).
     pub posicao: Option<(usize, usize)>,
+    /// 📸 O QR do bot no canto (#94) — `None` quando o balconista o desligou.
+    pub convite: Option<crate::bot::ConviteNaTela>,
 }
 
 /// O estado da tela do cliente de uma sessão. Mora na sessão; a janela e o diálogo leem.
@@ -470,19 +472,22 @@ fn revelar_na_fila(
         }
         let resultado =
             copia(&pedido.id).and_then(|bytes| revelador.revelar(&bytes, pedido.ajustes.as_ref()));
+        let falhou = resultado.is_err();
         let revelada = match resultado {
             Ok(dados) => Revelada::Pronta(dados),
             Err(erro) => {
                 tracing::warn!(%erro, foto = %pedido.id, "tela do cliente: a foto não veio");
-                // Sai das pedidas: a próxima vez que a tela a mostrar, tenta de novo.
-                if let Ok(mut p) = pedidas.lock() {
-                    p.remove(&pedido.chave);
-                }
                 Revelada::Falhou(SEM_A_FOTO.to_owned())
             }
         };
         if let Ok(mut r) = reveladas.lock() {
-            r.insert(pedido.chave, revelada);
+            r.insert(pedido.chave.clone(), revelada);
+        }
+        // Sai das pedidas só depois do "Falhou" gravado: antes, o desenho do meio não achava
+        // nem a resposta nem o pedido e baixava a mesma foto outra vez.
+        // A próxima vez que a tela a mostrar sem o "Falhou", tenta de novo.
+        if falhou && let Ok(mut p) = pedidas.lock() {
+            p.remove(&pedido.chave);
         }
         acordar();
     }
@@ -761,6 +766,20 @@ impl View for ConteudoDoCliente {
         } else {
             self.foto_unica(tela)
         };
+        // 📸 O QR do bot no canto de baixo à direita (prancheta `TelaDoCliente`).
+        let qr: AnyView = match &self.quadro.convite {
+            Some(convite) => Box::new(
+                VStack::new((
+                    Spacer::new(),
+                    HStack::new((Spacer::new(), crate::bot::canto_da_tela_do_cliente(convite))),
+                ))
+                .padding(32.0)
+                .align(Align::Stretch)
+                .width(tela.width)
+                .height(tela.height),
+            ),
+            None => Box::new(Spacer::new()),
+        };
         cx.child(
             &ZStack::new((
                 miolo,
@@ -769,6 +788,7 @@ impl View for ConteudoDoCliente {
                     .align(Align::Stretch)
                     .width(tela.width)
                     .height(tela.height),
+                qr,
             ))
             .align(Align::Start)
             .width(tela.width)
