@@ -14,6 +14,7 @@ mod dados;
 mod e2e;
 mod projecao;
 mod relato;
+mod sessao;
 mod tela;
 mod troca;
 
@@ -145,8 +146,12 @@ fn main() -> Result<(), PlatformError> {
     };
     let janela = WindowOptions::new("VintageLightbox · Beta").size(1440.0, 900.0);
     let identidade = AppIdentity::new("vintagelightbox-raven").labels(Labels::pt_br());
+    let porta = Arc::new(sessao::PortaDoSite {
+        api: api.clone(),
+        tokio: tokio.handle().clone(),
+    });
     let resultado = run_as(
-        tela::Beta::new(compartilhado, erros, ao_relatar),
+        tela::Beta::new(compartilhado, erros, ao_relatar).com_porta(porta),
         janela,
         identidade,
     );

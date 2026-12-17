@@ -10,7 +10,7 @@
 //! | Barra lateral | `Sidebar` (Icons) com `SidebarBrand` e `IconTile` Small Accent |
 //! | Itens da barra | `SidebarSection` "Operação" e os 5 `SidebarItem` do app |
 //! | Pé da barra | `Button` Secondary Small full width, `Avatar` Rounded 36, `Icon` chevrons-up-down |
-//! | Cabeçalho | `SidebarTrigger`, `Divider` vertical, `PageHeader` compact com `Badge` "Beta" |
+//! | Cabeçalho | `SidebarTrigger`, `Divider` vertical, título, `Badge` "Beta", `Button` Small |
 //! | Barra das sessões | `Button` Primary, `TextField` com ícone, `Button` Secondary, `Tabs` Segmented, `Button` Ghost |
 //! | Totais | `Grid` de 2 `Card` com `Stat` (o do Pós-venda com tom Success) |
 //! | Tabela | `DataGrid` Empty, bare, com as 13 colunas de `tabela_de_sessoes.rs` |
@@ -39,6 +39,7 @@ use crate::projecao::escolha::TelaDaEscolha;
 use crate::projecao::fotos::{FotoDaProjecao, Origem};
 use crate::projecao::projetor::{Fotos, Projetor};
 use crate::projecao::tela::TelaDaProjecao;
+use crate::sessao::{PortaDaSessao, SemSite, TelaDaSessao, Transferencia};
 
 /// Quanto do fim da sessão o relato pode mostrar (o `FLIGHT_SECONDS` do Raven Finanças).
 const SEGUNDOS_DO_FILME: f64 = 240.0;
@@ -148,6 +149,10 @@ pub struct Beta {
     projecao: State<Option<TelaDaProjecao>>,
     /// A escolha das fotos da Projeção, de uma ou várias sessões, no lugar da lista.
     escolha: State<Option<TelaDaEscolha>>,
+    /// A sessão aberta (#73), no lugar da lista.
+    sessao: State<Option<TelaDaSessao>>,
+    /// O caminho até o site para a sessão aberta.
+    porta: Arc<dyn PortaDaSessao>,
 }
 
 impl std::fmt::Debug for Beta {
@@ -197,7 +202,38 @@ impl Beta {
             selecao: State::new(BTreeSet::new()),
             projecao: State::new(None),
             escolha: State::new(None),
+            sessao: State::new(None),
+            porta: Arc::new(SemSite),
         }
+    }
+
+    /// Liga a sessão aberta ao site.
+    pub fn com_porta(mut self, porta: Arc<dyn PortaDaSessao>) -> Self {
+        self.porta = porta;
+        self
+    }
+
+    /// 🧪 A Beta já com uma sessão aberta (captura da tela).
+    #[cfg(test)]
+    pub fn com_sessao(self, tela: TelaDaSessao) -> Self {
+        self.sessao.set(Some(tela));
+        self
+    }
+
+    /// Abre uma sessão da lista no lugar dela.
+    fn abrir_sessao(
+        compartilhado: &Arc<Compartilhado>,
+        porta: &Arc<dyn PortaDaSessao>,
+        sessao: &State<Option<TelaDaSessao>>,
+        id: &str,
+        titulo: &str,
+    ) {
+        sessao.set(Some(TelaDaSessao::abrir(
+            porta.clone(),
+            id.to_owned(),
+            titulo.to_owned(),
+            Self::acordador(compartilhado),
+        )));
     }
 
     /// 🧪 A Beta já com uma Projeção aberta (captura da tela).
@@ -272,7 +308,11 @@ impl Beta {
 
     fn barra_lateral(&self, conta: Option<&crate::dados::Conta>) -> impl View + use<> {
         let na_projecao = self.projecao.get().is_some() || self.escolha.get().is_some();
-        let (p1, e1) = (self.projecao.clone(), self.escolha.clone());
+        let (p1, e1, s1) = (
+            self.projecao.clone(),
+            self.escolha.clone(),
+            self.sessao.clone(),
+        );
         let (p2, e2, c2) = (
             self.projecao.clone(),
             self.escolha.clone(),
@@ -283,7 +323,10 @@ impl Beta {
             Box::new(
                 SidebarItem::new(IconName::Camera, "Sessões fotográficas")
                     .selected(!na_projecao)
-                    .on_click(move || Self::fechar_projecao(&p1, &e1)),
+                    .on_click(move || {
+                        Self::fechar_projecao(&p1, &e1);
+                        s1.set(None);
+                    }),
             ),
             Box::new(
                 SidebarItem::new(IconName::Video, "Projeção")
@@ -405,6 +448,29 @@ impl Beta {
                 self.barra.clone(),
             ));
         }
+        if let Some(tela) = self.sessao.get() {
+            let sessao = self.sessao.clone();
+            let projetar = {
+                let (c, p, tela) = (
+                    self.compartilhado.clone(),
+                    self.projecao.clone(),
+                    tela.clone(),
+                );
+                move || {
+                    Self::abrir_projecao(
+                        &c,
+                        &p,
+                        &tela.titulo,
+                        Origem::Sessao(tela.galeria_id.clone()),
+                    )
+                }
+            };
+            return Box::new(tela.cabecalho(
+                move || sessao.set(None),
+                projetar,
+                self.barra.clone(),
+            ));
+        }
         // A sessão é lida na hora do clique, não na hora do desenho: a linha marcada por último
         // é a que vale. Sem linha marcada, o clique diz o que fazer em vez de não fazer nada.
         let abrir = {
@@ -449,28 +515,27 @@ impl Beta {
         let cabecalho = HStack::new((
             SidebarTrigger::new(self.barra.clone()),
             Divider::vertical(),
-            PageHeader::new("Sessões fotográficas")
-                .description("O que cada cliente levou no balcão e o que ficou à venda.")
-                .badge(Badge::new("Beta").tone(Tone::Neutral))
-                .action(
-                    Button::new(format!("Espaço · {espaco}"))
-                        .style(ButtonStyle::Secondary)
-                        .icon(IconName::HardDrive)
-                        .disabled(true),
-                )
-                .action(
-                    Button::new("Retenção")
-                        .style(ButtonStyle::Secondary)
-                        .disabled(true),
-                )
-                .action(
-                    Button::new("Projeção da sessão")
-                        .icon(IconName::Video)
-                        .on_click(abrir),
-                )
-                .compact(),
+            // Uma linha só, como a da sessão aberta: o PageHeader compacto quebrava as ações
+            // para baixo do título, e a linha de 56 as cortava por cima do traço (fase 0). A
+            // descrição não cabia ao lado dos três botões e saiu, como na sessão aberta.
+            Text::new("Sessões fotográficas").style(TextStyle::Headline),
+            Badge::new("Beta").tone(Tone::Neutral),
+            Spacer::new(),
+            Button::new(format!("Espaço · {espaco}"))
+                .style(ButtonStyle::Secondary)
+                .size(ButtonSize::Small)
+                .icon(IconName::HardDrive)
+                .disabled(true),
+            Button::new("Retenção")
+                .style(ButtonStyle::Secondary)
+                .size(ButtonSize::Small)
+                .disabled(true),
+            Button::new("Projeção da sessão")
+                .size(ButtonSize::Small)
+                .icon(IconName::Video)
+                .on_click(abrir),
         ))
-        .spacing(12.0)
+        .spacing(8.0)
         .align(Align::Center)
         .height(56.0)
         .padding((0.0, 16.0));
@@ -479,10 +544,11 @@ impl Beta {
 
     fn barra_de_rodape(&self) -> impl View + use<> {
         let relator = self.relator.clone();
-        let centro = match (self.projecao.get(), self.escolha.get()) {
-            (Some(t), _) => t.no_rodape(),
-            (None, Some(e)) => e.no_rodape(),
-            (None, None) => "Interface RavenRS · Beta".to_owned(),
+        let centro = match (self.projecao.get(), self.escolha.get(), self.sessao.get()) {
+            (Some(t), _, _) => t.no_rodape(),
+            (None, Some(e), _) => e.no_rodape(),
+            (None, None, Some(s)) => s.no_rodape(),
+            (None, None, None) => "Interface RavenRS · Beta".to_owned(),
         };
         StatusBar::new()
             .left((
@@ -610,12 +676,17 @@ impl Beta {
         ))
         .style(TextStyle::Callout)
         .foreground(Semantic::InkMuted);
+        // Duplo clique (ou Enter) na linha abre a sessão, como no app de sempre (#73).
         let abrir = {
-            let (c, p) = (self.compartilhado.clone(), self.projecao.clone());
+            let (c, porta, aberta) = (
+                self.compartilhado.clone(),
+                self.porta.clone(),
+                self.sessao.clone(),
+            );
             let sessoes: Vec<SessaoFotografica> = visiveis.iter().map(|s| (*s).clone()).collect();
             move |indice: usize| {
                 if let Some(sessao) = sessoes.get(indice) {
-                    Self::abrir_projecao(&c, &p, &sessao.titulo, Origem::Sessao(sessao.id.clone()));
+                    Self::abrir_sessao(&c, &porta, &aberta, &sessao.id, &sessao.titulo);
                 }
             }
         };
@@ -637,6 +708,10 @@ impl Beta {
             return tela.corpo();
         }
         if let Some(tela) = self.escolha.get() {
+            return tela.corpo();
+        }
+        if let Some(tela) = self.sessao.get() {
+            tela.avisos(&self.toasts);
             return tela.corpo();
         }
         match carga {
@@ -745,6 +820,7 @@ impl Component for Beta {
             Labels::pt_br(),
             VStack::new((
                 Bomba(self.compartilhado.clone()),
+                Transferencia(self.sessao.get()),
                 self.gravador.clone(),
                 HStack::new((self.barra_lateral(conta.as_ref()), principal))
                     .spacing(0.0)
