@@ -194,6 +194,8 @@ fn capturas() {
         conta: Some(conta),
         estudio: None,
     }));
+    let cheia_7_dias = cheia.clone();
+    let cheia_espaco = cheia.clone();
     let telas = [
         ("beta-sessoes", cheia),
         ("beta-sessoes-vazia", vazia),
@@ -231,6 +233,15 @@ fn capturas() {
         beta(Carga::SemSessao).com_sessao(crate::sessao::TelaDaSessao::pronta(
             crate::sessao::testes::galeria("Casal Oliveira", Some("a@b.c"), 0),
         )),
+    ));
+    let sete_dias = crate::periodo::atalhos(crate::periodo::hoje())[2].1;
+    telas.push((
+        "beta-periodo",
+        beta(cheia_7_dias).com_periodo(Some(sete_dias)),
+    ));
+    telas.push((
+        "beta-espaco",
+        beta(cheia_espaco).com_espaco_aberto(crate::espaco::testes::medidas()),
     ));
     telas.push((
         "beta-projecao",
