@@ -20,7 +20,10 @@ antes da prancheta.
 | Export do design system no RavenRS | A mesma lista, versionada: `docs/design-system/export/project/components/<C>/README.md` | `alexkads/RavenRS` (`master`) |
 | Canvas "VintageLightbox · Caixa do dia" | O portão do caixa (#52), já no app de sempre | prancheta **Main** |
 
-### O que o canvas da Beta tem hoje (16/12/2026, fim da tarde)
+### O que o canvas da Beta tem hoje (16/12/2026, noite)
+
+> Pranchetas de período, Espaço, menu da foto, sessão vazia e carregando **aprovadas pelo dono em 16/12/2026**
+> ("sim", no chat, depois de vê-las no canvas). Subindo e arrastando esperam o ok.
 
 Os 16 gabaritos capturados em 16/12 têm, cada um, a prancheta da Beta ao lado.
 
@@ -36,9 +39,11 @@ Os 16 gabaritos capturados em 16/12 têm, cada um, a prancheta da Beta ao lado.
 | Caixa (`Caixa`) | `GabaritoCaixa` | 🟡 só a tela fechada; nenhum dos 8 diálogos, nem o flutuante, nem a tela cheia |
 | Chatbot (`Chatbot`) | `GabaritoChatbot` | 🟡 só a lista vazia; sem conversa, balões, mídia e diálogos |
 | Agendamentos (`Agenda`) | `GabaritoAgenda` | 🟡 só o mês; sem semana, dia, detalhe e lista de hoje |
-| Sessão aberta (`Sessao`), com `ImageGrid`, `DocumentTabs`, `Filmstrip` e o QR (`Barcode::qr`) | `GabaritoSessao` | ✅ estado com fotos; faltam subindo e arrastando |
+| Sessão aberta (`Sessao`), com `ImageGrid`, `DocumentTabs`, `Filmstrip` e o QR (`Barcode::qr`) | `GabaritoSessao` | ✅ estado com fotos |
 | Sessão sem fotos (`SessaoVazia`): `EmptyState` com a ação Importar fotos | `GabaritoSessaoVazia` | ✅ |
 | Sessão carregando (`SessaoCarregando`): `Skeleton` nas células do `ImageGrid` | — (dura menos de um segundo no app de hoje; o roteiro não o fotografa) | ✅ |
+| Fotos subindo (`SessaoSubindo`): `Badge` "No disco" e `Spinner` na célula, `ProgressBar` na faixa, o envio no `StatusBar` | `GabaritoSessaoSubindo` | ✅ |
+| Arrastando fotos para dentro (`SessaoArrastando`): a faixa acesa e o `DropZone` (`fill`) sobre a grade | — (o roteiro não simula arquivos arrastados de fora) | ✅ proposta: no app de hoje só a faixa acende |
 | Botão direito na foto (`SessaoMenu`): `ContextMenu` com `MenuItem` (ícone, tecla, submenu da Nota, Excluir destrutivo) | `GabaritoSessaoMenu` | ✅ |
 | Foto em foco (`SessaoFoco`): o painel da foto, com o Bot recolhido no pé | `GabaritoSessaoFoco` | ✅ |
 | Detalhes da sessão (`SessaoDetalhes`), `Popover` com `PropertyRow` | `GabaritoSessaoDetalhes` | ✅ |
