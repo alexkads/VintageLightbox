@@ -34,7 +34,7 @@ variable = "VLB_BETA"
 [dependencies]
 # 🔒 Fixado por `rev`, como no e-commerce: o balcão não tem o RavenRS ao lado.
 # Lacuna do RavenRS se resolve no RavenRS (issue + PR), e aqui só sobe o `rev`.
-ravenrs = { git = "https://github.com/alexkads/RavenRS", rev = "ab2e58bc5c6ebe829fea41f67242ccde92f3486d" }
+ravenrs = { git = "https://github.com/alexkads/RavenRS", rev = "7fb793560f79887b2bb5c964cbf4ff7b0c1fa901" }
 # As camadas do app, como estão (regra 0 da #51: nenhuma linha muda por causa da Beta).
 domain = { path = "../domain" }
 infrastructure = { path = "../infrastructure" }
@@ -42,7 +42,7 @@ biblioteca-core = { path = "../biblioteca-core" }
 use-cases = { path = "../use-cases" }
 # 🎞️ A Projeção vintage (#63): o motor do EffectCraft embutido (ravenrs-effects), pela lib do
 # CLI, no mesmo processo e no mesmo `rev` do RavenRS acima.
-ravenrs-effects-video-cli = { git = "https://github.com/alexkads/RavenRS", rev = "ab2e58bc5c6ebe829fea41f67242ccde92f3486d" }
+ravenrs-effects-video-cli = { git = "https://github.com/alexkads/RavenRS", rev = "7fb793560f79887b2bb5c964cbf4ff7b0c1fa901" }
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -53,8 +53,8 @@ uuid = { version = "1", features = ["v4"] }
 # As fotos reveladas da Projeção: miniaturas da tira e os quadros da prévia (PNG do motor).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # O canal de teste do RTS (`src/e2e.rs`), fechado até a Beta abrir com --e2e-serve.
-ravenrs-e2e = { git = "https://github.com/alexkads/RavenRS", rev = "ab2e58bc5c6ebe829fea41f67242ccde92f3486d" }
-ravenrs-e2e-wire = { git = "https://github.com/alexkads/RavenRS", rev = "ab2e58bc5c6ebe829fea41f67242ccde92f3486d", features = ["serve"] }
+ravenrs-e2e = { git = "https://github.com/alexkads/RavenRS", rev = "7fb793560f79887b2bb5c964cbf4ff7b0c1fa901" }
+ravenrs-e2e-wire = { git = "https://github.com/alexkads/RavenRS", rev = "7fb793560f79887b2bb5c964cbf4ff7b0c1fa901", features = ["serve"] }
 # O catálogo temporário da sessão de teste.
 tempfile = "3"
 
