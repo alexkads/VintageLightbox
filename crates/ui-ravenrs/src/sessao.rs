@@ -41,6 +41,8 @@ use domain::services::pos_venda::{
 };
 use ravenrs::prelude::*;
 
+use crate::cliente::{FotoNaTela, Quadro, ReveladorDoMotor, TelaDoCliente};
+
 /// Os recortes da barra, na ordem do app de sempre (`detalhe.rs`, `FILTROS`).
 pub const RECORTES: [(&str, Filtro); 8] = [
     ("Todas", Filtro::Todas),
@@ -77,6 +79,9 @@ pub trait PortaDaSessao: Send + Sync {
     fn atualizar(&self, galeria_id: &str, mudanca: &MudancaDaGaleria) -> Result<(), String>;
     /// Manda o "suas fotos estão prontas" (`PosVendaApi::avisar_fotos_prontas`).
     fn avisar(&self, galeria_id: &str) -> Result<Vec<EntregaNoCanal>, String>;
+    /// A cópia de trabalho da foto, **sem a marca d'água**: o que a tela do cliente mostra
+    /// (`PosVendaApi::copia_de_trabalho`).
+    fn copia(&self, foto_id: &str) -> Result<Vec<u8>, String>;
 }
 
 /// A porta de verdade: o mesmo cliente do site da lista, no tokio da Beta.
@@ -133,6 +138,11 @@ impl PortaDaSessao for PortaDoSite {
         use domain::services::pos_venda::PosVendaApi as _;
         self.com_sessao(async |s| self.api.avisar_fotos_prontas(s, galeria_id).await)
     }
+
+    fn copia(&self, foto_id: &str) -> Result<Vec<u8>, String> {
+        use domain::services::pos_venda::PosVendaApi as _;
+        self.com_sessao(async |s| self.api.copia_de_trabalho(s, foto_id).await)
+    }
 }
 
 /// A porta de quando não há site: tudo responde que precisa dele.
@@ -156,6 +166,9 @@ impl PortaDaSessao for SemSite {
         Err(SEM_INTERNET.to_owned())
     }
     fn avisar(&self, _: &str) -> Result<Vec<EntregaNoCanal>, String> {
+        Err(SEM_INTERNET.to_owned())
+    }
+    fn copia(&self, _: &str) -> Result<Vec<u8>, String> {
         Err(SEM_INTERNET.to_owned())
     }
 }
@@ -293,6 +306,8 @@ pub struct TelaDaSessao {
     campo_whatsapp: State<String>,
     /// O "Avisar cliente" esperando o site.
     avisando: Arc<std::sync::atomic::AtomicBool>,
+    /// 🖥️ A tela do cliente desta sessão (#90).
+    pub cliente: TelaDoCliente,
 }
 
 impl std::fmt::Debug for TelaDaSessao {
@@ -311,7 +326,7 @@ impl TelaDaSessao {
         titulo: String,
         acordar: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
-        let tela = Self::montar(porta, galeria_id, titulo, acordar);
+        let tela = Self::montar(porta, galeria_id, titulo, acordar, crate::dados::catalogo());
         tela.reler();
         tela
     }
@@ -322,8 +337,18 @@ impl TelaDaSessao {
         galeria_id: String,
         titulo: String,
         acordar: Arc<dyn Fn() + Send + Sync>,
+        catalogo: std::path::PathBuf,
     ) -> Self {
         let (pedir, fila) = channel::<String>();
+        let cliente = {
+            let porta = porta.clone();
+            TelaDoCliente::novo(
+                catalogo,
+                Arc::new(move |id: &str| porta.copia(id)),
+                Arc::new(ReveladorDoMotor::default()),
+                acordar.clone(),
+            )
+        };
         let fila = Arc::new(Mutex::new(fila));
         let tela = Self {
             galeria_id,
@@ -343,6 +368,7 @@ impl TelaDaSessao {
             campo_email: State::new(String::new()),
             campo_whatsapp: State::new(String::new()),
             avisando: Arc::default(),
+            cliente,
             zoom: State::new(ZoomView {
                 scale: 1.0,
                 fit: false,
@@ -382,6 +408,7 @@ impl TelaDaSessao {
             galeria.galeria.id.clone(),
             galeria.galeria.titulo.clone(),
             Arc::new(|| {}),
+            tempfile::tempdir().map(|d| d.keep()).unwrap_or_default(),
         );
         if let Ok(mut c) = tela.carga.lock() {
             *c = Carga::Pronta(Box::new(galeria));
@@ -1201,12 +1228,19 @@ impl TelaDaSessao {
             let (nome, filtro) = RECORTES[i];
             recortes = recortes.item(format!("{nome} {}", contagens.de(filtro)));
         }
+        let modo = {
+            let (lendo, mudando) = (self.cliente.grade.clone(), self.cliente.clone());
+            Binding::new(
+                move || usize::from(lendo.get()),
+                move |i: usize| mudando.mudar_o_modo(i == 1),
+            )
+        };
         let baixo = HStack::new((
-            Button::new("Tela do cliente")
-                .style(ButtonStyle::Secondary)
+            BotaoDoCliente(self.cliente.clone()),
+            Select::new(modo, ["Uma foto", "Grade"])
                 .size(ButtonSize::Small)
-                .icon(IconName::Monitor)
-                .disabled(true),
+                .width(120.0)
+                .label("O que a tela do cliente mostra"),
             // A linha inteira para os recortes: sem ela, o Tabs mede pouco e esconde os do fim.
             VStack::new((recortes,)).align(Align::Stretch).grow(1.0),
         ))
@@ -1514,6 +1548,10 @@ struct Teclas(TelaDaSessao);
 impl View for Teclas {
     fn build(&self, cx: &mut BuildCx<'_>) -> NodeId {
         use ravenrs::core::Key;
+        // Com a pergunta do monitor na tela, `1`–`4` escolhem o monitor, e não dão nota.
+        if self.0.cliente.escolhendo.get() {
+            return cx.empty();
+        }
         for n in 1..=5_i16 {
             let tela = self.0.clone();
             cx.shortcut(
@@ -1603,6 +1641,83 @@ impl Seguir {
         }
         (self.acordar)();
         gravou
+    }
+}
+
+/// O botão "Tela do cliente": lê os monitores na hora do desenho (`BuildCx::windows`), que
+/// é onde o RavenRS os conhece, e abre, pergunta ou fecha.
+struct BotaoDoCliente(TelaDoCliente);
+
+impl View for BotaoDoCliente {
+    fn build(&self, cx: &mut BuildCx<'_>) -> NodeId {
+        let janelas = cx.windows();
+        let monitores = crate::cliente::em_ordem(janelas.screen_info());
+        let do_app = janelas.screen_of(janelas.current()).map(|m| m.id);
+        let tela = self.0.clone();
+        let mut botao = Button::new("Tela do cliente")
+            .style(ButtonStyle::Secondary)
+            .size(ButtonSize::Small)
+            .icon(IconName::Monitor)
+            .selected(tela.aberta.get());
+        if janelas.supported() {
+            botao = botao.on_click(move || tela.alternar(&monitores, do_app.as_ref()));
+        } else {
+            botao = botao.disabled(true);
+        }
+        cx.child(&botao)
+    }
+}
+
+impl TelaDaSessao {
+    /// 🖥️ O que a tela do cliente desenha agora: as fotos do recorte que o cliente vê (sem
+    /// a rejeitada e a apagada), o número de cada uma na sessão inteira, a em foco do
+    /// operador e o "n / total" do rodapé dele.
+    pub fn quadro_do_cliente(&self) -> Quadro {
+        let Some(galeria) = self.galeria() else {
+            return Quadro::default();
+        };
+        let ajustes: HashMap<&str, &serde_json::Value> = galeria
+            .fotos
+            .iter()
+            .filter_map(|f| f.ajustes.as_ref().map(|a| (f.id.as_str(), a)))
+            .collect();
+        let todas = self.fotos();
+        let na_sessao: HashMap<&str, usize> = todas
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.id.as_str(), i))
+            .collect();
+        let visiveis = self.visiveis();
+        let recorte: Vec<(usize, bool)> = visiveis
+            .iter()
+            .map(|f| (na_sessao[f.id.as_str()], f.rejeitada || f.apagada))
+            .collect();
+        let itens = biblioteca_core::grade_do_cliente::itens_do_recorte(&recorte);
+        let em_foco = self.selecao.get().iter().next().copied().unwrap_or(0);
+        let foco = biblioteca_core::grade_do_cliente::indice_do_foco(&itens, em_foco);
+        let fotos = itens
+            .iter()
+            .map(|item| {
+                let foto = &visiveis[item.posicao];
+                FotoNaTela {
+                    id: foto.id.clone(),
+                    arquivo: foto.arquivo.clone(),
+                    numero: item.numero,
+                    nota: foto.nota.unwrap_or(0),
+                    escolhida: foto.estado == Estado::LevadaNoBalcao,
+                    ajustes: ajustes.get(foto.id.as_str()).map(|a| (*a).clone()),
+                    miniatura: self.miniatura(&foto.id),
+                }
+            })
+            .collect();
+        let posicao = foco
+            .and_then(|i| itens.get(i))
+            .map(|item| (item.posicao + 1, visiveis.len()));
+        Quadro {
+            fotos,
+            foco,
+            posicao,
+        }
     }
 }
 
@@ -1774,6 +1889,9 @@ pub mod testes {
         }
         fn link(&self, _: &str) -> Result<String, String> {
             Ok("https://exemplo.com/g/g1".into())
+        }
+        fn copia(&self, _: &str) -> Result<Vec<u8>, String> {
+            Err("sem cópia no teste".into())
         }
     }
 

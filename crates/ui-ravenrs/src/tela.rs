@@ -775,6 +775,31 @@ impl View for DialogoDaSessao {
     }
 }
 
+/// 🖥️ A tela do cliente da sessão aberta (#90): a pergunta do monitor e a janela. Fechar a
+/// sessão fecha a janela, porque a vista deixa de pedi-la.
+struct ClienteDaSessao(Option<TelaDaSessao>);
+
+impl View for ClienteDaSessao {
+    fn build(&self, cx: &mut BuildCx<'_>) -> NodeId {
+        let Some(tela) = &self.0 else {
+            return cx.empty();
+        };
+        let cliente = tela.cliente.clone();
+        let quadro = if cliente.aberta.get() {
+            tela.quadro_do_cliente()
+        } else {
+            crate::cliente::Quadro::default()
+        };
+        cx.child(&VStack::new((
+            crate::cliente::PerguntaDoMonitor(cliente.clone()),
+            crate::cliente::JanelaDoCliente {
+                tela: cliente,
+                quadro,
+            },
+        )))
+    }
+}
+
 /// O filtro da lista: a busca, o período e a aba da situação (0 é "Todas").
 fn criterio(busca: String, periodo: Option<DateRange>, aba: usize) -> Criterio {
     Criterio {
@@ -910,6 +935,7 @@ impl Component for Beta {
                 self.relator.clone(),
                 self.espaco.dialogo(),
                 DialogoDaSessao(self.sessao.get()),
+                ClienteDaSessao(self.sessao.get()),
                 Toaster::new(self.toasts.clone()).bottom_inset(StatusBar::HEIGHT),
             ))
             .spacing(0.0)

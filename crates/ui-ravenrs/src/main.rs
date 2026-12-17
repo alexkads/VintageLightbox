@@ -10,6 +10,7 @@
 
 #[cfg(test)]
 mod captura;
+mod cliente;
 mod dados;
 mod e2e;
 mod espaco;

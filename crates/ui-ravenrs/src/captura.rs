@@ -30,11 +30,23 @@ fn gpu() -> Option<GpuContext> {
 }
 
 fn desenhar(gpu: &GpuContext, vista: impl View + 'static) -> image::RgbaImage {
+    desenhar_com(gpu, vista, TAMANHO, |_| {})
+}
+
+/// [`desenhar`] num tamanho escolhido, com o `Ui` preparado antes do primeiro quadro (os
+/// monitores da pergunta da tela do cliente, por exemplo).
+fn desenhar_com(
+    gpu: &GpuContext,
+    vista: impl View + 'static,
+    tamanho: Size,
+    preparar: impl FnOnce(&Ui),
+) -> image::RgbaImage {
     let mut ui = Ui::new(vista, Theme::default());
-    ui.set_viewport(TAMANHO, 1.0);
+    ui.set_viewport(tamanho, 1.0);
+    preparar(&ui);
     ui.update();
     ui.update();
-    let (w, h) = (TAMANHO.width as u32, TAMANHO.height as u32);
+    let (w, h) = (tamanho.width as u32, tamanho.height as u32);
     let textura = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("captura"),
         size: wgpu::Extent3d {
@@ -166,6 +178,115 @@ fn com_a_projecao(beta: Beta, pasta: &std::path::Path) -> Beta {
     beta.com_projecao(TelaDaProjecao::new(projetor))
 }
 
+/// Os dois monitores da prancheta `MonitorDoCliente`: o do Mac, onde o app está, e o LG.
+fn dois_monitores(ui: &Ui) {
+    let janelas = ui.windows();
+    janelas.set_supported(true);
+    let mac = ScreenInfo::new(
+        "Built-in Retina Display",
+        Rect::new(0.0, 0.0, 1352.0, 878.0),
+        (2704, 1756),
+        2.0,
+        true,
+    );
+    let lg = ScreenInfo::new(
+        "LG FULL HD",
+        Rect::new(1352.0, 0.0, 1920.0, 1080.0),
+        (1920, 1080),
+        1.0,
+        false,
+    );
+    janelas.set_screen_info(vec![mac.clone(), lg]);
+    janelas.set_screen_of(janelas.current(), Some(mac.id));
+}
+
+/// Uma foto inventada (degradê), na proporção pedida.
+fn degrade(w: u32, h: u32, tom: f32) -> ravenrs::prelude::ImageData {
+    ravenrs::prelude::ImageData::from_fn(w, h, |x, y| {
+        ravenrs::prelude::Color::rgb(
+            tom + x as f32 / w as f32 * 0.3,
+            tom * 0.8 + y as f32 / h as f32 * 0.2,
+            tom * 0.6,
+        )
+    })
+    .expect("foto")
+}
+
+/// 🖥️ As três pranchetas da tela do cliente (#90): a pergunta do monitor, a foto única e a
+/// grade, em 1920 × 1080 como no monitor do cliente.
+fn capturas_da_tela_do_cliente(pasta: &std::path::Path, gpu: &GpuContext) {
+    use crate::cliente::{ConteudoDoCliente, FotoNaTela, Quadro};
+    let sessao = crate::sessao::TelaDaSessao::pronta(crate::sessao::testes::galeria(
+        "Família Souza",
+        None,
+        24,
+    ));
+    for i in 0..24u32 {
+        let (w, h) = if i % 4 == 1 { (300, 400) } else { (400, 300) };
+        sessao.com_miniatura(&format!("f{i}"), degrade(w, h, 0.35 + (i % 5) as f32 * 0.1));
+    }
+    sessao.escolher(&[0]);
+    sessao
+        .cliente
+        .marcado
+        .set(Some(ravenrs::prelude::ScreenId::new(
+            "LG FULL HD · 1920 × 1080",
+        )));
+    sessao.cliente.escolhendo.set(true);
+    let pergunta = desenhar_com(
+        gpu,
+        beta(Carga::SemSessao).com_sessao(sessao.clone()),
+        TAMANHO,
+        dois_monitores,
+    );
+    pergunta
+        .save(pasta.join("beta-monitor-do-cliente.png"))
+        .expect("gravar o PNG");
+    sessao.cliente.escolhendo.set(false);
+
+    let fotos: Vec<FotoNaTela> = (0..8usize)
+        .map(|i| FotoNaTela {
+            id: format!("f{i}"),
+            arquivo: format!("IMG_{}.jpg", 4101 + i),
+            numero: i + 1,
+            nota: [5, 4, 0, 0, 3, 0, 0, 0][i],
+            escolhida: i < 3,
+            ajustes: None,
+            miniatura: Some(degrade(
+                if i % 4 == 1 { 300 } else { 400 },
+                if i % 4 == 1 { 400 } else { 300 },
+                0.35 + (i % 5) as f32 * 0.1,
+            )),
+        })
+        .collect();
+    let cliente = sessao.cliente.clone();
+    cliente.com_revelada(&fotos[0], degrade(1440, 1080, 0.45));
+    let monitor = Size::new(1920.0, 1080.0);
+    let quadro = Quadro {
+        fotos,
+        foco: Some(0),
+        posicao: Some((1, 24)),
+    };
+    for (nome, grade) in [
+        ("beta-tela-do-cliente", false),
+        ("beta-tela-do-cliente-grade", true),
+    ] {
+        cliente.grade.set(grade);
+        let imagem = desenhar_com(
+            gpu,
+            ConteudoDoCliente {
+                tela: cliente.clone(),
+                quadro: quadro.clone(),
+            },
+            monitor,
+            |_| {},
+        );
+        imagem
+            .save(pasta.join(format!("{nome}.png")))
+            .expect("gravar o PNG");
+    }
+}
+
 #[test]
 fn capturas() {
     let pago = PagoNoCaixa {
@@ -257,6 +378,9 @@ fn capturas() {
         "beta-projecao",
         com_a_projecao(beta(Carga::SemSessao), fotos_da_projecao.path()),
     ));
+    if let (Some(pasta), Some(gpu)) = (&pasta, &gpu) {
+        capturas_da_tela_do_cliente(pasta, gpu);
+    }
     for (nome, tela) in telas {
         match (&pasta, &gpu) {
             (Some(pasta), Some(gpu)) => {
