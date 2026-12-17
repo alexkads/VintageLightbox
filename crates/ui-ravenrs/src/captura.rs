@@ -203,6 +203,35 @@ fn capturas() {
     let gpu = pasta.as_ref().and_then(|_| gpu());
     let fotos_da_projecao = tempfile::tempdir().expect("pasta");
     let mut telas: Vec<(&str, Beta)> = telas.into_iter().map(|(n, c)| (n, beta(c))).collect();
+    let sessao_aberta = crate::sessao::TelaDaSessao::pronta(crate::sessao::testes::galeria(
+        "Família Souza",
+        None,
+        24,
+    ));
+    for i in 0..24u32 {
+        let (w, h) = if i % 4 == 1 { (300, 400) } else { (400, 300) };
+        let dados = ravenrs::prelude::ImageData::from_fn(w, h, |x, y| {
+            let tom = 0.35 + (i % 5) as f32 * 0.1;
+            ravenrs::prelude::Color::rgb(
+                tom + x as f32 / w as f32 * 0.3,
+                tom * 0.8 + y as f32 / h as f32 * 0.2,
+                tom * 0.6,
+            )
+        })
+        .expect("miniatura");
+        sessao_aberta.com_miniatura(&format!("f{i}"), dados);
+    }
+    sessao_aberta.escolher(&[1]);
+    telas.push((
+        "beta-sessao",
+        beta(Carga::SemSessao).com_sessao(sessao_aberta),
+    ));
+    telas.push((
+        "beta-sessao-vazia",
+        beta(Carga::SemSessao).com_sessao(crate::sessao::TelaDaSessao::pronta(
+            crate::sessao::testes::galeria("Casal Oliveira", Some("a@b.c"), 0),
+        )),
+    ));
     telas.push((
         "beta-projecao",
         com_a_projecao(beta(Carga::SemSessao), fotos_da_projecao.path()),

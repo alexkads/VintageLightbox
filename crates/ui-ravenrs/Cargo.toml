@@ -61,6 +61,12 @@ tempfile = "3"
 [dev-dependencies]
 pollster = "0.4"
 
+# 🧪 Testar é no perfil dev (dono, 15/12/2026): as dependências (RavenRS, wgpu, o motor de
+# vídeo) otimizadas para a janela rodar bem, e o crate da Beta sem otimização para recompilar
+# em segundos.
+[profile.dev.package."*"]
+opt-level = 2
+
 [profile.release]
 # O app de sempre compila com o perfil padrão do release; a Beta também.
 debug = false
