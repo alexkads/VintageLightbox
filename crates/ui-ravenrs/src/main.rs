@@ -9,6 +9,7 @@
 //! das fases está em `docs/13-MIGRACAO-RAVENRS.md`.
 
 mod balcao;
+mod bot;
 #[cfg(test)]
 mod captura;
 mod cliente;

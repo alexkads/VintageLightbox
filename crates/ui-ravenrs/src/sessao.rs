@@ -42,6 +42,7 @@ use domain::services::pos_venda::{
 use ravenrs::prelude::*;
 
 use crate::balcao::{DialogoDoBalcao, FotoNegociavel, SO_A_LEVADA_SE_NEGOCIA};
+use crate::bot::BotDaSessao;
 use crate::cliente::{FotoNaTela, Quadro, ReveladorDoMotor, TelaDoCliente};
 
 /// Os recortes da barra, na ordem do app de sempre (`detalhe.rs`, `FILTROS`).
@@ -85,6 +86,8 @@ pub trait PortaDaSessao: Send + Sync {
     fn copia(&self, foto_id: &str) -> Result<Vec<u8>, String>;
     /// As faixas de preço do site (`PosVendaApi::produtos`): o "preço da faixa" do balcão.
     fn produtos(&self) -> Result<Vec<Produto>, String>;
+    /// 📸 O bot da sessão (`GET /pos-venda/galerias/{id}/bot`), em JSON cru.
+    fn bot(&self, galeria_id: &str) -> Result<serde_json::Value, String>;
 }
 
 /// A porta de verdade: o mesmo cliente do site da lista, no tokio da Beta.
@@ -151,6 +154,12 @@ impl PortaDaSessao for PortaDoSite {
         use domain::services::pos_venda::PosVendaApi as _;
         self.com_sessao(async |s| self.api.produtos(s).await)
     }
+
+    fn bot(&self, galeria_id: &str) -> Result<serde_json::Value, String> {
+        use domain::services::pos_venda::PosVendaApi as _;
+        let caminho = crate::bot::caminho_da_situacao(galeria_id);
+        self.com_sessao(async |s| self.api.pedir_json(s, "GET", &caminho, None).await)
+    }
 }
 
 /// A porta de quando não há site: tudo responde que precisa dele.
@@ -180,6 +189,9 @@ impl PortaDaSessao for SemSite {
         Err(SEM_INTERNET.to_owned())
     }
     fn produtos(&self) -> Result<Vec<Produto>, String> {
+        Err(SEM_INTERNET.to_owned())
+    }
+    fn bot(&self, _: &str) -> Result<serde_json::Value, String> {
         Err(SEM_INTERNET.to_owned())
     }
 }
@@ -323,6 +335,10 @@ pub struct TelaDaSessao {
     pub balcao: DialogoDoBalcao,
     /// As faixas de preço do site, lidas com a sessão.
     produtos: Arc<Mutex<Vec<Produto>>>,
+    /// 📸 O bot da sessão (#94).
+    pub bot: BotDaSessao,
+    /// Enquanto houver uma cópia desta tela, a releitura do bot segue.
+    vida: Arc<()>,
 }
 
 impl std::fmt::Debug for TelaDaSessao {
@@ -343,7 +359,54 @@ impl TelaDaSessao {
     ) -> Self {
         let tela = Self::montar(porta, galeria_id, titulo, acordar, crate::dados::catalogo());
         tela.reler();
+        tela.acompanhar_o_bot();
         tela
+    }
+
+    /// 📸 Lê o bot agora e de tempos em tempos, enquanto a tela existir. Quem chegou vira
+    /// aviso; o bot gravou algo, a sessão é relida (o e-mail respondido chega ao cabeçalho).
+    fn acompanhar_o_bot(&self) {
+        let (porta, id) = (self.porta.clone(), self.galeria_id.clone());
+        let (lendo, carga, avisos, acordar) = (
+            self.porta.clone(),
+            self.carga.clone(),
+            self.avisos.clone(),
+            self.acordar.clone(),
+        );
+        let galeria = self.galeria_id.clone();
+        self.bot.acompanhar(
+            Arc::downgrade(&self.vida),
+            move || porta.bot(&id),
+            move |leitura| {
+                for novidade in leitura.novidades {
+                    Self::avisar(&avisos, "Bot da sessão", novidade, Tone::Success);
+                }
+                if leitura.reler_a_sessao
+                    && let Ok(galeria) = lendo.abrir(&galeria)
+                    && let Ok(mut c) = carga.lock()
+                {
+                    *c = Carga::Pronta(Box::new(galeria));
+                }
+                acordar();
+            },
+        );
+    }
+
+    /// 📸 A tecla `I`: liga ou desliga o QR na tela do cliente, e diz o que fez — o QR mora na
+    /// outra tela.
+    pub fn alternar_o_qr(&self) {
+        let ligado = self.bot.alternar();
+        Self::avisar(
+            &self.avisos,
+            if ligado {
+                "QR ligado na tela do cliente"
+            } else {
+                "QR desligado na tela do cliente"
+            },
+            String::new(),
+            Tone::Success,
+        );
+        (self.acordar)();
     }
 
     /// A tela com os leitores das miniaturas ligados, sem ler a sessão ainda.
@@ -386,6 +449,8 @@ impl TelaDaSessao {
             cliente,
             balcao: DialogoDoBalcao::default(),
             produtos: Arc::default(),
+            bot: BotDaSessao::default(),
+            vida: Arc::new(()),
             zoom: State::new(ZoomView {
                 scale: 1.0,
                 fit: false,
@@ -430,6 +495,9 @@ impl TelaDaSessao {
         if let Ok(mut c) = tela.carga.lock() {
             *c = Carga::Pronta(Box::new(galeria));
         }
+        // 📸 O bot como o site o manda numa sessão que começa: ninguém leu o QR ainda.
+        tela.bot
+            .receber(Ok(crate::bot::testes::situacao(serde_json::json!([]))));
         tela
     }
 
@@ -1284,6 +1352,7 @@ impl TelaDaSessao {
             (&["0"][..], "tira a nota ·"),
             (&["P"][..], "levada no balcão ·"),
             (&["X"][..], "rejeita ·"),
+            (&["I"][..], "QR do cliente ·"),
         ] {
             for tecla in teclas {
                 pecas.push(Box::new(Kbd::new(*tecla)));
@@ -1324,7 +1393,18 @@ impl TelaDaSessao {
                 Teclas(self.clone()),
                 self.barra_das_fotos(quantas),
                 Divider::horizontal(),
-                grade,
+                HStack::new((
+                    VStack::new((grade,)).align(Align::Stretch).grow(1.0),
+                    Divider::vertical(),
+                    // O painel da direita (prancheta `Sessao`): o cartão do bot.
+                    VStack::new((self.bot.cartao(),))
+                        .padding(12.0)
+                        .align(Align::Stretch)
+                        .width(296.0),
+                ))
+                .spacing(0.0)
+                .align(Align::Stretch)
+                .grow(1.0),
                 Divider::horizontal(),
                 baixo,
                 atalhos,
@@ -1615,6 +1695,14 @@ impl View for Teclas {
                 Rc::new(move || tela.alternar_rejeitada()),
             );
         }
+        for letra in ["i", "I"] {
+            let tela = self.0.clone();
+            cx.shortcut(
+                Key::Character(letra.into()),
+                false,
+                Rc::new(move || tela.alternar_o_qr()),
+            );
+        }
         cx.empty()
     }
 }
@@ -1842,7 +1930,10 @@ impl TelaDaSessao {
     /// operador e o "n / total" do rodapé dele.
     pub fn quadro_do_cliente(&self) -> Quadro {
         let Some(galeria) = self.galeria() else {
-            return Quadro::default();
+            return Quadro {
+                convite: self.bot.para_a_tela_do_cliente(),
+                ..Quadro::default()
+            };
         };
         let ajustes: HashMap<&str, &serde_json::Value> = galeria
             .fotos
@@ -1881,10 +1972,13 @@ impl TelaDaSessao {
         let posicao = foco
             .and_then(|i| itens.get(i))
             .map(|item| (item.posicao + 1, visiveis.len()));
+        // 📸 Abrir a tela do cliente religa o QR; depois, ele segue o balconista.
+        self.bot.ver_a_tela_do_cliente(self.cliente.aberta.get());
         Quadro {
             fotos,
             foco,
             posicao,
+            convite: self.bot.para_a_tela_do_cliente(),
         }
     }
 }
@@ -2003,6 +2097,8 @@ pub mod testes {
     #[derive(Default)]
     struct Gravadora {
         pedidos: Mutex<Vec<(String, MudancaDaFoto)>>,
+        /// O que o site responde no `/bot`.
+        bot: Mutex<Option<serde_json::Value>>,
         recusar: bool,
         /// A galeria que o site tem: a releitura devolve o que foi gravado.
         no_site: Mutex<Option<GaleriaAberta>>,
@@ -2068,6 +2164,13 @@ pub mod testes {
                 preco: "40.00".into(),
                 inativo: false,
             }])
+        }
+        fn bot(&self, _: &str) -> Result<serde_json::Value, String> {
+            self.bot
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| "sem bot no teste".to_string())
         }
     }
 
@@ -2168,6 +2271,62 @@ pub mod testes {
         assert_eq!(
             tela.balcao.envio.lock().unwrap().erro.as_deref(),
             Some(SEM_INTERNET)
+        );
+    }
+
+    #[test]
+    fn o_bot_acusa_quem_chegou_e_rele_a_sessao_com_o_que_ele_gravou() {
+        use crate::bot::testes::situacao;
+        let porta = Arc::new(Gravadora {
+            bot: Mutex::new(Some(situacao(serde_json::json!([])))),
+            ..Gravadora::default()
+        });
+        let tela = aberta(porta.clone());
+        tela.acompanhar_o_bot();
+        esperar(|| tela.bot.ler().situacao.is_some());
+        assert!(
+            tela.avisos_pendentes().is_empty(),
+            "a primeira leitura não é novidade"
+        );
+        // O cliente leu o QR e respondeu o e-mail: o site já tem o e-mail na sessão.
+        porta
+            .no_site
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .galeria
+            .email = Some("maria@x.com".into());
+        *porta.bot.lock().unwrap() = Some(situacao(serde_json::json!([{
+            "canal": "whatsapp", "nome": "Maria", "passo": "email",
+            "iniciado_em": "2026-12-17T12:00:00Z", "atualizado_em": "2026-12-17T12:01:00Z"
+        }])));
+        let segunda = tela.bot.receber(porta.bot("g1"));
+        assert_eq!(
+            segunda.novidades,
+            vec!["Maria iniciou a conversa pelo WhatsApp"]
+        );
+        assert!(segunda.reler_a_sessao);
+    }
+
+    #[test]
+    fn a_tecla_i_desliga_o_qr_da_tela_do_cliente_e_avisa() {
+        let tela = TelaDaSessao::pronta(galeria("Família Souza", None, 3));
+        assert!(
+            tela.quadro_do_cliente().convite.is_some(),
+            "a sessão nasce com o QR"
+        );
+        tela.alternar_o_qr();
+        assert!(tela.quadro_do_cliente().convite.is_none());
+        assert!(
+            tela.avisos_pendentes()
+                .iter()
+                .any(|a| a.titulo == "QR desligado na tela do cliente")
+        );
+        tela.cliente.aberta.set(true);
+        assert!(
+            tela.quadro_do_cliente().convite.is_some(),
+            "abrir a tela do cliente religa o QR"
         );
     }
 
