@@ -53,7 +53,8 @@ Os 16 gabaritos capturados em 16/12 têm, cada um, a prancheta da Beta ao lado.
 | Negociação no balcão (`Balcao`): `Dialog` com os quatro tipos num `CardView` de duas colunas e o motivo | `GabaritoBalcao` | 🟡 desenhada em 17/12, espera o ok |
 | Negociação, já paga em outro site (`BalcaoParceiro`): `Select` do site, cupom, `NumberField::money` com a faixa ao lado | `GabaritoBalcaoParceiro` | 🟡 desenhada em 17/12, espera o ok |
 | Em qual monitor abrir a tela do cliente (`MonitorDoCliente`): `Dialog` com um cartão por monitor no `CardView`, `Kbd` e `Enter` | `GabaritoMonitorDoCliente` | 🟡 desenhada; o código espera RavenRS#1367 |
-| Tela do cliente (`TelaDoCliente`): `ChildWindow` em tela cheia, `Image` inteira, nota, selo e o QR no canto | `GabaritoTelaDoCliente` | 🟡 a foto; falta a grade com números (o roteiro não chega nela); o código espera RavenRS#1367 |
+| Tela do cliente (`TelaDoCliente`): `ChildWindow` em tela cheia, `Image` inteira, nota, selo e o QR no canto | `GabaritoTelaDoCliente` | 🟡 espera o ok; o código espera RavenRS#1367 |
+| Tela do cliente em grade (`TelaDoClienteGrade`): a mesma janela com `ImageGrid` numerada (4 por linha), nota, selo, foco e o QR | `GabaritoTelaDoClienteGrade` | 🟡 espera o ok; o gabarito sai com o modo "Grade" gravado antes de abrir no `tela-do-cliente.json` do catálogo (`{"grade":true,"por_linha":4}`), sem passo novo no roteiro |
 | Importar fotos na sessão (`SessaoImportar`), `DropZone` | `GabaritoSessaoImportar` | ✅ o diálogo de entrada |
 | Nova sessão, etapa 3 (`NovaCliente`) e etapa 4 (`NovaAssociacoes`) | `GabaritoNovaCliente`, `GabaritoNovaAssociacoes` | ✅ |
 | Retenção (`Retencao`), `NumberField` e `Checkbox` | `GabaritoRetencao` | ✅ |
@@ -148,7 +149,7 @@ Base: `sessoes/detalhe.rs` (15 mil linhas), `detalhe/menu_da_tira.rs`, `atendime
 | `Balcao` | Negociação no balcão: tipo em cartões (cortesia, desconto, outro site, outro), preço, site parceiro, cupom | `Dialog`, `CardView`/`Card` selecionável, `NumberField`, `Select`, `TextField` | foto que não subiu | — |
 | `CaixaFlutuante` | Caixa da negociação por cima da grade e da Revelação | `FloatingPanel`, `Receipt`, `KeyBar` | minimizado, compacto | ❓ `FloatingPanel` arrastável e sempre por cima |
 | `CaixaTelaCheia` | Cupom, foto em foco, pessoas, desconto, pagamento, vendas da sessão (F10) | `SplitPanes`, `Receipt`, `Image`, `NumberField`, `RadioGroup`, `DataGrid` | — | — |
-| `TelaDoCliente` | Segunda tela: a foto grande em fundo preto, numeração, grade para o cliente, QR | `ChildWindow`, `Image`, `Grid`, `Rating`, `Badge`, `Barcode` | foto, grade com números | ❌ RavenRS#1367: o `ChildWindow` abre sem moldura, mas não em tela cheia num monitor escolhido |
+| `TelaDoCliente` | Segunda tela: a foto grande em fundo preto, numeração, grade para o cliente, QR | `ChildWindow`, `Image`, `Grid`, `Rating`, `Badge`, `Barcode` | foto (`TelaDoCliente`), grade com números (`TelaDoClienteGrade`) | ❌ RavenRS#1367: o `ChildWindow` abre sem moldura, mas não em tela cheia num monitor escolhido |
 | `MonitorDoCliente` | Em qual monitor a tela do cliente abre | `Dialog`, `CardView`, `Kbd` (o `RadioGroup` não mostra o desenho do monitor) | um monitor (abre direto), o da última vez marcado | ❌ RavenRS#1367: `Windows::screens()` só dá retângulos, sem nome nem identificador para lembrar |
 
 ## 4. Revelação (os parâmetros, "Lightroom")
@@ -304,7 +305,7 @@ RavenRS#1367, conferida na abertura da 1B em 17/12), histograma por canal
 | RavenRS#1349 | Edição de caminhos de Bézier (Caneta): `PathEditor` (PR RavenRS#1363) | `EditorCaneta` | 4 |
 | RavenRS#1350 | Malha do Deformar: `WarpHandles` (PR RavenRS#1364) | `EditorTransformar` | 4 |
 | RavenRS#1351 | Liquidificar com pincéis de deformação: `LiquifyBrush` sobre o `BrushOverlay` (PR empilhado no RavenRS#1357) | `EditorFiltros` | 4 |
-| RavenRS#1367 | Monitores com nome, escala e identificador estável (`Windows::screens()`), e `ChildWindow` em tela cheia no monitor escolhido | `MonitorDoCliente`, `TelaDoCliente` | 1B |
+| RavenRS#1367 | Monitores com nome, escala e identificador estável (`Windows::screens()`), e `ChildWindow` em tela cheia no monitor escolhido | `MonitorDoCliente`, `TelaDoCliente`, `TelaDoClienteGrade` | 1B |
 
 **Ainda a conferir na prancheta** (o cartão não diz, e só o desenho mostra se falta): `FileBrowser`
 sem miniatura (a janela de escolher fotos usa a grade da #1340), `Canvas` para a foto em ladrilhos
