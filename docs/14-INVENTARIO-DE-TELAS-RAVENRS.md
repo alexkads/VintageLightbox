@@ -36,7 +36,10 @@ Os 16 gabaritos capturados em 16/12 têm, cada um, a prancheta da Beta ao lado.
 | Caixa (`Caixa`) | `GabaritoCaixa` | 🟡 só a tela fechada; nenhum dos 8 diálogos, nem o flutuante, nem a tela cheia |
 | Chatbot (`Chatbot`) | `GabaritoChatbot` | 🟡 só a lista vazia; sem conversa, balões, mídia e diálogos |
 | Agendamentos (`Agenda`) | `GabaritoAgenda` | 🟡 só o mês; sem semana, dia, detalhe e lista de hoje |
-| Sessão aberta (`Sessao`), com `ImageGrid`, `DocumentTabs`, `Filmstrip` e o QR (`Barcode::qr`) | `GabaritoSessao` | ✅ estado com fotos; faltam carregando, vazia, subindo e arrastando |
+| Sessão aberta (`Sessao`), com `ImageGrid`, `DocumentTabs`, `Filmstrip` e o QR (`Barcode::qr`) | `GabaritoSessao` | ✅ estado com fotos; faltam subindo e arrastando |
+| Sessão sem fotos (`SessaoVazia`): `EmptyState` com a ação Importar fotos | `GabaritoSessaoVazia` | ✅ |
+| Sessão carregando (`SessaoCarregando`): `Skeleton` nas células do `ImageGrid` | — (dura menos de um segundo no app de hoje; o roteiro não o fotografa) | ✅ |
+| Botão direito na foto (`SessaoMenu`): `ContextMenu` com `MenuItem` (ícone, tecla, submenu da Nota, Excluir destrutivo) | `GabaritoSessaoMenu` | ✅ |
 | Foto em foco (`SessaoFoco`): o painel da foto, com o Bot recolhido no pé | `GabaritoSessaoFoco` | ✅ |
 | Detalhes da sessão (`SessaoDetalhes`), `Popover` com `PropertyRow` | `GabaritoSessaoDetalhes` | ✅ |
 | Atendimento (`SessaoAtendimento`), `Sheet` à direita | `GabaritoSessaoAtendimento` | ✅ |
@@ -46,6 +49,8 @@ Os 16 gabaritos capturados em 16/12 têm, cada um, a prancheta da Beta ao lado.
 | Retenção (`Retencao`), `NumberField` e `Checkbox` | `GabaritoRetencao` | ✅ |
 | Gráficos (`Graficos`), `Dialog` com três `Chart` | `GabaritoGraficos` | ✅ |
 | Revelação, Enquadrar (`RevelacaoEnquadrar`), `CropOverlay` e `Protractor` | `GabaritoRevelacaoEnquadrar` | ✅ desenho; a foto ao vivo depende da #1342 e as guias da #1345 |
+| Escolher o período (`Periodo`): `DateRangePicker` com os atalhos (`preset`) e o `Calendar` num `Popover` | `GabaritoPeriodo` | ✅ |
+| Espaço nesta máquina (`Espaco`): o diálogo das Configurações na aba Armazenamento | `GabaritoEspaco` | ✅ |
 | Sessões com dados (`MainComDados`): `DataGrid` e os recortes no `SegmentedControl` que vira `ComboBox` com a barra aberta | `GabaritoMainComDados` | ✅ |
 | Nova sessão, etapa 2 sem fotos (`NovaFotos`) e cheia (`NovaFotosCheia`): `DropZone`, `ProgressBar`, `ImageGrid` dos presets | `GabaritoNovaFotos`, `GabaritoNovaFotosCheia` | ✅ falta a janela do cartão |
 | Revelação, Básico (`Revelacao`) e os painéis rolados (`RevelacaoPaineis`): `Slider.inline_label` com `track_colors`, `Eyedropper`, `Accordion` | `GabaritoRevelacao`, `GabaritoRevelacaoPaineis` | ✅ desenho; a prévia ao vivo depende da #1342 |
@@ -90,10 +95,10 @@ Base: `sessoes/tela.rs`, `tabela_de_sessoes.rs`, `periodo.rs`, `retencao.rs`.
 | Id | Tela / peça | Componentes do RCB | Estados | Lacunas e conferências |
 |---|---|---|---|---|
 | `Main` | Lista, barra, totais, tabela | `TextField`, `Tabs`, `Card`, `Stat`, `DataGrid` | vazia, com sessões | ✅ |
-| `Periodo` | Escolher período (Hoje, intervalos, calendário em português) | `DateRangePicker`, `Popover` | — | ❓ atalhos de período no `DateRangePicker` |
+| `Periodo` | Escolher período (Hoje, Ontem, 7 dias, 30 dias, Trimestre, Semestre, Ano, Tudo; calendário em português) | `DateRangePicker` (`preset`), `Popover`, `Calendar` | — | ✅ os atalhos são o `preset` do `DateRangePicker` |
 | `Situacoes` | Recortes por situação com contagem | `Tabs` Segmented | — | — |
 | `Graficos` | Gráficos do recorte | `Dialog`, `Chart`, `ChartCard` | — | — |
-| `Espaco` | Espaço das prévias nesta máquina | `Popover`, `Stat` | — | — |
+| `Espaco` | Espaço das fotos e das prévias nesta máquina: o botão abre as Configurações na aba Armazenamento (não um popover, como estava aqui antes da captura) | `Dialog`, `Tabs` Underline, `Card`, `Stat`, `SegmentedControl`, `Button`, `Alert` | nada a limpar (Limpar desligado) | ✅ |
 | `Retencao` | Política de retenção (faixas, avisos, quem não leu) | `FormLayout`, `NumberField`, `Select`, `Toggle`, `Alert` | erro do site | — |
 
 ## 2. Nova sessão (assistente de sete etapas)
@@ -120,7 +125,7 @@ Base: `sessoes/detalhe.rs` (15 mil linhas), `detalhe/menu_da_tira.rs`, `atendime
 | `Sessao` | Cabeçalho (cliente, contato, avisar, copiar link, lápis do título), barra de recortes, zoom, grade das fotos do site | `DocumentTabs`, `Toolbar`, `ButtonGroup`, `Select`, `ZoomControl`, `ImageGrid`, `Rating`, `Badge`, `Dot`, `Barcode`, `Kbd`, `Filmstrip`, `FloatingPanel` | carregando, vazia, foto apagada, foto subindo, importando, arrastando arquivos | ✅ `ImageGrid` (RavenRS#1340) |
 | `SessaoSelos` | Selos da célula: nota, etiqueta de cor, sinalizada, balcão, número do cliente | `Rating`, `Dot`, `Badge`, `OverlayBadge` | — | — |
 | `SessaoTira` | Modo tira (a mesma da Revelação) | `Filmstrip` | — | ver `RevelacaoTira` |
-| `SessaoMenu` | Botão direito na grade e na tira | `ContextMenu` | uma, várias, comprada | — |
+| `SessaoMenu` | Botão direito na grade e na tira (itens de `detalhe/menu_da_tira.rs`) | `ContextMenu`, `MenuItem` (`icon`, `shortcut`, itens aninhados, `destructive`) | uma, várias, comprada | ✅ quatro ícones sem par na RavenIcons usam o mais próximo do conjunto: `folder-input` → `share`, `shopping-bag` → `shopping-cart`, `square-check` → `circle-check`, `handshake` → `tag` |
 | `SessaoEnvio` | Importar fotos (levadas × à venda), a mesma janela da nova sessão | `Dialog`, `SegmentedControl`, `FileBrowser`, `DropZone`, `ProgressBar` | — | — |
 | `SessaoDetalhes` | Detalhes da galeria (validade, faixas, avisos, links) | `Popover`, `PropertyRow`, `Link` | — | — |
 | `SessaoAtendimento` | Gaveta do atendimento (o que o bot gravou, associações, como conheceu, revelação padrão) | `Sheet`, `Card`, `LookupField`, `ToggleGroup`, `Grid` de `Image` | recusado pelo site | — |
