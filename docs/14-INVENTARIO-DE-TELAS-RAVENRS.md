@@ -50,11 +50,11 @@ Os 16 gabaritos capturados em 16/12 têm, cada um, a prancheta da Beta ao lado.
 | Detalhes da sessão (`SessaoDetalhes`), `Popover` com `PropertyRow` | `GabaritoSessaoDetalhes` | ✅ |
 | Atendimento (`SessaoAtendimento`), `Sheet` à direita | `GabaritoSessaoAtendimento` | ✅ |
 | Dados do cliente (`SessaoCliente`) | `GabaritoSessaoCliente` | ✅ |
-| Negociação no balcão (`Balcao`): `Dialog` com os quatro tipos num `CardView` de duas colunas e o motivo | `GabaritoBalcao` | 🟡 desenhada em 17/12, espera o ok |
-| Negociação, já paga em outro site (`BalcaoParceiro`): `Select` do site, cupom, `NumberField::money` com a faixa ao lado | `GabaritoBalcaoParceiro` | 🟡 desenhada em 17/12, espera o ok |
-| Em qual monitor abrir a tela do cliente (`MonitorDoCliente`): `Dialog` com um cartão por monitor no `CardView`, `Kbd` e `Enter` | `GabaritoMonitorDoCliente` | 🟡 desenhada; o código espera RavenRS#1367 |
-| Tela do cliente (`TelaDoCliente`): `ChildWindow` em tela cheia, `Image` inteira, nota, selo e o QR no canto | `GabaritoTelaDoCliente` | 🟡 espera o ok; o código espera RavenRS#1367 |
-| Tela do cliente em grade (`TelaDoClienteGrade`): a mesma janela com `ImageGrid` numerada (4 por linha), nota, selo, foco e o QR | `GabaritoTelaDoClienteGrade` | 🟡 espera o ok; o gabarito sai com o modo "Grade" gravado antes de abrir no `tela-do-cliente.json` do catálogo (`{"grade":true,"por_linha":4}`), sem passo novo no roteiro |
+| Negociação no balcão (`Balcao`): `Dialog` com os quatro tipos num `CardView` de duas colunas e o motivo | `GabaritoBalcao` | ✅ aprovada em 17/12 |
+| Negociação, já paga em outro site (`BalcaoParceiro`): `Select` do site, cupom, `NumberField::money` com a faixa ao lado | `GabaritoBalcaoParceiro` | ✅ aprovada em 17/12 |
+| Em qual monitor abrir a tela do cliente (`MonitorDoCliente`): `Dialog` com um cartão por monitor no `CardView`, `Kbd` e `Enter` | `GabaritoMonitorDoCliente` | ✅ aprovada em 17/12; o código espera RavenRS#1367 |
+| Tela do cliente (`TelaDoCliente`): `ChildWindow` em tela cheia, `Image` inteira, nota, selo e o QR no canto | `GabaritoTelaDoCliente` | ✅ aprovada em 17/12; o código espera RavenRS#1367 |
+| Tela do cliente em grade (`TelaDoClienteGrade`): a mesma janela com `ImageGrid` numerada (4 por linha), nota, selo, foco e o QR | `GabaritoTelaDoClienteGrade` | ✅ aprovada em 17/12; o gabarito sai com o modo "Grade" gravado antes de abrir no `tela-do-cliente.json` do catálogo (`{"grade":true,"por_linha":4}`), sem passo novo no roteiro |
 | Importar fotos na sessão (`SessaoImportar`), `DropZone` | `GabaritoSessaoImportar` | ✅ o diálogo de entrada |
 | Nova sessão, etapa 3 (`NovaCliente`) e etapa 4 (`NovaAssociacoes`) | `GabaritoNovaCliente`, `GabaritoNovaAssociacoes` | ✅ |
 | Retenção (`Retencao`), `NumberField` e `Checkbox` | `GabaritoRetencao` | ✅ |
