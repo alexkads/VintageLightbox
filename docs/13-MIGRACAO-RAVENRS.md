@@ -112,7 +112,7 @@ O passo a passo de cada fase (abrir, desenvolver, testar, fechar) está na skill
 | Decisão | Fase | Padrão adotado até o dono dizer outra coisa |
 |---|---|---|
 | **Gesto sem internet.** A fila offline mora em `ui-gpui/src/sincronizacao/` (4 051 linhas), e a regra 0 não deixa mudá-la de lugar | 1A | Na Beta o gesto precisa de internet: sem rede, o toast diz isso e nada muda. Levar a fila para uma camada comum seria mudar o `ui-gpui`, e só se faz com o ok do dono |
-| **Segunda tela do cliente.** O RavenRS precisa abrir uma segunda janela num monitor escolhido | 1B | Conferir no RavenRS na abertura da 1B; se faltar, issue lá antes da tela |
+| **Segunda tela do cliente.** O RavenRS precisa abrir uma segunda janela num monitor escolhido | 1B | Conferido em 17/12/2026: o `ChildWindow` abre sem moldura, mas faltam os nomes dos monitores e a tela cheia no escolhido. Issue RavenRS#1367, antes do código da tela |
 | **Caixa na Beta com dinheiro de verdade** | 1C | A Beta só abre o caixa depois do e2e do ciclo rodar contra ela; até lá, caixa só leitura |
 | **Motor da Revelação na tela do RavenRS.** A prévia é uma textura wgpu do núcleo da foto | 3 | Conferir se o `Image` do RavenRS aceita textura da GPU sem cópia; se não, lacuna no RavenRS antes da fase 3 |
 
