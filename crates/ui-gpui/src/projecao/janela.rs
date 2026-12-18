@@ -27,10 +27,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adapters::view_models::PhotoViewModel;
+use biblioteca_core::sessoes::{self as lista, Criterio, FaixaDeDatas, SessaoFotografica};
 use domain::services::pos_venda::{GaleriaAberta, Sessao};
 use domain::value_objects::ExportOptions;
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme, Icon};
@@ -47,6 +48,7 @@ use crate::exportacao::porta::{self as exportar, Andamento, Exportador, Saida};
 use crate::pos_venda::porta::{Publicador, Recado as DoSite};
 use crate::recursos::Icone;
 use crate::revelacao::persistencia;
+use crate::sessoes::periodo::{self, EstadoDoPeriodo};
 
 /// De quanto em quanto a janela colhe o que chegou e anda a prévia.
 const PASSO: Duration = Duration::from_millis(100);
@@ -172,8 +174,8 @@ pub struct Fontes {
     pub raiz: WeakEntity<Aplicativo>,
     pub publicador: Arc<dyn Publicador>,
     pub exportador: Arc<dyn Exportador>,
-    /// As sessões da lista do app, na ordem dela: (id, título).
-    pub sessoes: Vec<(String, String)>,
+    /// As sessões da lista do app, na ordem dela (com e-mail, WhatsApp e data, para a busca).
+    pub sessoes: Vec<SessaoFotografica>,
 }
 
 /// O que volta dos trabalhos de fundo.
@@ -206,6 +208,8 @@ struct Item {
 /// Uma sessão da lista.
 struct Grupo {
     titulo: String,
+    /// A sessão como a lista do app a tem (busca e período); `None` = fotos deste computador.
+    sessao: Option<SessaoFotografica>,
     /// A sessão no site; `None` = fotos deste computador.
     galeria: Option<String>,
     /// Os ids das fotos, na ordem da sessão. `None` = ainda não abriu.
@@ -260,6 +264,14 @@ pub struct Projecao {
     /// A sessão aberta na lista do app: as fotos dela entram escolhidas quando ela abrir.
     sessao_inicial: Option<String>,
     nome: Entity<InputState>,
+    /// 🔎 A busca das sessões: título, e-mail ou telefone, a mesma da tela de Sessões (dono,
+    /// 18/12/2026: *"tinha que ter filtro de datas e nome do cliente"*).
+    busca: Entity<InputState>,
+    /// 📅 O período de criação das sessões; `None` = todas.
+    faixa: Option<FaixaDeDatas>,
+    /// O calendário aberto (o mês desenhado e o primeiro clique de um intervalo).
+    periodo_aberto: Option<EstadoDoPeriodo>,
+    _busca_ativa: gpui_kit::Subscription,
     /// O nome do vídeo quando o campo fica vazio: o da sessão que veio aberta, ou o compilado.
     nome_padrao: String,
     etapa: Etapa,
@@ -297,14 +309,24 @@ impl Projecao {
         cx: &mut Context<Self>,
     ) -> Self {
         let nome = cx.new(|cx| InputState::new(window, cx).placeholder("Sem nome, usa o de baixo"));
+        let busca = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Cliente, e-mail, telefone ou título")
+        });
+        // A lista se refaz a cada letra, como a de Sessões.
+        let busca_ativa = cx.subscribe_in(&busca, window, |_, _, evento: &InputEvent, _, cx| {
+            if matches!(evento, InputEvent::Change) {
+                cx.notify();
+            }
+        });
         let grupos = fontes
             .as_ref()
             .map(|f| {
                 f.sessoes
                     .iter()
-                    .map(|(id, titulo)| Grupo {
-                        titulo: titulo.clone(),
-                        galeria: Some(id.clone()),
+                    .map(|s| Grupo {
+                        titulo: s.titulo.clone(),
+                        sessao: Some(s.clone()),
+                        galeria: Some(s.id.clone()),
                         itens: None,
                         falhou: None,
                     })
@@ -323,6 +345,10 @@ impl Projecao {
             escolhidas: Vec::new(),
             sessao_inicial: sessao,
             nome,
+            busca,
+            faixa: None,
+            periodo_aberto: None,
+            _busca_ativa: busca_ativa,
             nome_padrao: format!("Compilado de {}", hoje()),
             etapa: Etapa::Escolha,
             revelacao: Revelacao::default(),
@@ -909,6 +935,7 @@ impl Projecao {
                 if !ids.is_empty() {
                     self.grupos.push(Grupo {
                         titulo: "Fotos deste computador".into(),
+                        sessao: None,
                         galeria: None,
                         itens: Some(ids),
                         falhou: None,
@@ -1113,48 +1140,181 @@ impl Projecao {
             return centro(texto, tema.muted_foreground).into_any_element();
         }
 
-        // Sessões
-        let sessoes = v_flex()
-            .id("projecao-sessoes")
-            .w(px(260.))
-            .flex_none()
-            .h_full()
-            .overflow_y_scroll()
-            .gap(px(4.))
-            .children(self.grupos.iter().enumerate().map(|(i, g)| {
-                let id_do_botao = SharedString::from(format!("projecao-sessao-{i}"));
-                let escolhidas_aqui = g
-                    .itens
-                    .as_ref()
-                    .map(|ids| ids.iter().filter(|id| self.escolhidas.contains(id)).count())
-                    .unwrap_or(0);
-                let contagem = match &g.itens {
-                    Some(ids) if escolhidas_aqui > 0 => format!("{escolhidas_aqui}/{}", ids.len()),
-                    Some(ids) => ids.len().to_string(),
-                    None => String::new(),
-                };
-                let botao = if i == self.grupo {
-                    estilo::botao_secundario(id_do_botao, cx)
-                } else {
-                    estilo::botao_fantasma(id_do_botao, cx)
-                };
-                botao
+        // Sessões: a busca e o período, como na tela de Sessões (a busca procura em todas as datas).
+        let criterio = Criterio {
+            busca: self.busca.read(cx).value().to_string(),
+            situacao: None,
+            periodo: self.faixa.clone(),
+        };
+        let buscando = !criterio.busca.trim().is_empty();
+        let visiveis: Vec<usize> = (0..self.grupos.len())
+            .filter(|&i| match &self.grupos[i].sessao {
+                Some(s) => !lista::filtrar(std::slice::from_ref(s), &criterio, 0).is_empty(),
+                None => !buscando && self.faixa.is_none(),
+            })
+            .collect();
+        let hoje_ = chrono::Local::now().date_naive();
+        let rotulo_do_periodo = periodo::rotulo(self.faixa.as_ref(), hoje_);
+        let filtros = v_flex()
+            .gap(px(8.))
+            .child(estilo::campo(Input::new(&self.busca).cleanable(true)))
+            .child(
+                estilo::botao_contorno_pequeno("projecao-periodo", cx)
                     .w_full()
+                    .icon(Icon::new(Icone::Calendar))
+                    .child(rotulo_do_periodo)
+                    .on_click(cx.listener(|tela, _, _, cx| {
+                        tela.periodo_aberto = match tela.periodo_aberto {
+                            Some(_) => None,
+                            None => Some(EstadoDoPeriodo::no_mes_de(
+                                chrono::Local::now().date_naive(),
+                            )),
+                        };
+                        cx.notify();
+                    })),
+            )
+            .children(self.periodo_aberto.as_ref().map(|estado| {
+                v_flex()
+                    .gap(px(8.))
+                    .p(px(10.))
+                    .rounded(crate::tema::canto(8.))
+                    .border_1()
+                    .border_color(tema.border)
+                    .bg(tema.popover)
+                    .child(div().flex().flex_wrap().gap(px(4.)).children(
+                        periodo::atalhos(hoje_).into_iter().map(|(rotulo, faixa)| {
+                            estilo::botao_fantasma_pequeno(
+                                SharedString::from(format!("projecao-periodo-{rotulo}")),
+                                cx,
+                            )
+                            .child(rotulo)
+                            .on_click(cx.listener(
+                                move |tela, _, _, cx| {
+                                    tela.faixa = faixa.clone();
+                                    tela.periodo_aberto = None;
+                                    cx.notify();
+                                },
+                            ))
+                        }),
+                    ))
                     .child(
                         h_flex()
-                            .w_full()
                             .justify_between()
-                            .gap(px(8.))
-                            .child(div().truncate().child(g.titulo.clone()))
                             .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(tema.muted_foreground)
-                                    .child(contagem),
+                                estilo::botao_icone_pequeno(
+                                    "projecao-mes-antes",
+                                    Icone::ChevronLeft,
+                                )
+                                .on_click(cx.listener(
+                                    |tela, _, _, cx| {
+                                        if let Some(e) = tela.periodo_aberto.as_mut() {
+                                            e.andar_mes(-1);
+                                        }
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(div().text_sm().child(periodo::titulo_do_mes(estado.mes)))
+                            .child(
+                                estilo::botao_icone_pequeno(
+                                    "projecao-mes-depois",
+                                    Icone::ChevronRight,
+                                )
+                                .on_click(cx.listener(
+                                    |tela, _, _, cx| {
+                                        if let Some(e) = tela.periodo_aberto.as_mut() {
+                                            e.andar_mes(1);
+                                        }
+                                        cx.notify();
+                                    },
+                                )),
                             ),
                     )
-                    .on_click(cx.listener(move |tela, _, _, cx| tela.escolher_grupo(i, cx)))
-            }));
+                    .child(periodo::calendario(
+                        estado,
+                        self.faixa.as_ref(),
+                        hoje_,
+                        cx,
+                        |tela: &mut Self, dia, _, cx| {
+                            if let Some(e) = tela.periodo_aberto.as_mut() {
+                                let faixa = periodo::clicar_no_dia(e, dia);
+                                // O segundo clique fecha o intervalo: aí o calendário fecha.
+                                let fechou = e.comecando.is_none();
+                                tela.faixa = Some(faixa);
+                                if fechou {
+                                    tela.periodo_aberto = None;
+                                }
+                            }
+                            cx.notify();
+                        },
+                    ))
+            }))
+            .child(div().text_xs().text_color(tema.muted_foreground).child(
+                if visiveis.len() == 1 {
+                    "1 sessão".to_string()
+                } else {
+                    format!("{} sessões", visiveis.len())
+                },
+            ));
+        let sessoes = v_flex()
+            .id("projecao-sessoes")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap(px(4.))
+            .children(
+                visiveis
+                    .iter()
+                    .map(|&i| (i, &self.grupos[i]))
+                    .map(|(i, g)| {
+                        let id_do_botao = SharedString::from(format!("projecao-sessao-{i}"));
+                        let escolhidas_aqui = g
+                            .itens
+                            .as_ref()
+                            .map(|ids| ids.iter().filter(|id| self.escolhidas.contains(id)).count())
+                            .unwrap_or(0);
+                        let contagem = match &g.itens {
+                            Some(ids) if escolhidas_aqui > 0 => {
+                                format!("{escolhidas_aqui}/{}", ids.len())
+                            }
+                            Some(ids) => ids.len().to_string(),
+                            None => String::new(),
+                        };
+                        let botao = if i == self.grupo {
+                            estilo::botao_secundario(id_do_botao, cx)
+                        } else {
+                            estilo::botao_fantasma(id_do_botao, cx)
+                        };
+                        botao
+                            .w_full()
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .justify_between()
+                                    .gap(px(8.))
+                                    .child(
+                                        v_flex()
+                                            .min_w_0()
+                                            .items_start()
+                                            .child(div().truncate().child(g.titulo.clone()))
+                                            .children(g.sessao.as_ref().map(|s| {
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(tema.muted_foreground)
+                                                    .truncate()
+                                                    .child(linha_da_sessao(s))
+                                            })),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(tema.muted_foreground)
+                                            .child(contagem),
+                                    ),
+                            )
+                            .on_click(cx.listener(move |tela, _, _, cx| tela.escolher_grupo(i, cx)))
+                    }),
+            );
 
         // Fotos da sessão marcada
         let grupo = &self.grupos[self.grupo];
@@ -1341,7 +1501,15 @@ impl Projecao {
                     .min_h_0()
                     .items_start()
                     .gap(px(16.))
-                    .child(sessoes)
+                    .child(
+                        v_flex()
+                            .w(px(280.))
+                            .flex_none()
+                            .h_full()
+                            .gap(px(10.))
+                            .child(filtros)
+                            .child(sessoes),
+                    )
                     .child(grade)
                     .child(direita),
             )
@@ -1844,6 +2012,19 @@ impl Render for Projecao {
 
 // ── Contas soltas ───────────────────────────────────────────────────────
 
+/// A linha de baixo de uma sessão na lista: o dia e o contato do cliente, para achá-la de olho.
+fn linha_da_sessao(s: &SessaoFotografica) -> String {
+    let dia = s.criada_em_iso.get(..10).unwrap_or(&s.criada_em_iso);
+    let dia = match (dia.get(8..10), dia.get(5..7), dia.get(0..4)) {
+        (Some(d), Some(m), Some(a)) => format!("{d}/{m}/{a}"),
+        _ => dia.to_string(),
+    };
+    match s.email.as_deref().or(s.whatsapp.as_deref()) {
+        Some(contato) if !contato.trim().is_empty() => format!("{dia} · {contato}"),
+        _ => dia,
+    }
+}
+
 fn nome_do_video(titulo: &str, modelo: usize, formato: usize) -> String {
     let titulo: String = titulo
         .chars()
@@ -1977,6 +2158,47 @@ mod testes {
             PathBuf::from("/p/Ensaio- Souza-2026 — projeção prata 9x16 (gerando).mp4")
         );
         assert_eq!(sem_sufixo(&gerando, " (gerando)"), final_);
+    }
+
+    fn sessao(titulo: &str, dia: &str, email: Option<&str>) -> SessaoFotografica {
+        SessaoFotografica {
+            id: titulo.into(),
+            titulo: titulo.into(),
+            email: email.map(Into::into),
+            whatsapp: Some("+55 54 99999-1234".into()),
+            criada_em_iso: dia.into(),
+            expira_em: None,
+            user_id: None,
+            fotos: Default::default(),
+            totais: None,
+            caixa: None,
+            fotolivro: None,
+            sem_estudio: false,
+            local: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_sessao_se_acha_pelo_contato_e_pela_data() {
+        let s = sessao("03 17/12", "2026-12-17", Some("maria.souza@exemplo.com"));
+        assert_eq!(linha_da_sessao(&s), "17/12/2026 · maria.souza@exemplo.com");
+        let pela = |busca: &str, periodo: Option<FaixaDeDatas>| {
+            let criterio = Criterio {
+                busca: busca.into(),
+                situacao: None,
+                periodo,
+            };
+            !lista::filtrar(std::slice::from_ref(&s), &criterio, 0).is_empty()
+        };
+        assert!(pela("souza", None), "pelo nome no e-mail");
+        assert!(pela("99999-1234", None), "pelo telefone");
+        assert!(pela("", Some(FaixaDeDatas::no_dia("2026-12-17"))));
+        assert!(!pela("", Some(FaixaDeDatas::no_dia("2026-12-16"))));
+        let sem_email = sessao("x", "2026-12-17", None);
+        assert_eq!(
+            linha_da_sessao(&sem_email),
+            "17/12/2026 · +55 54 99999-1234"
+        );
     }
 
     #[test]

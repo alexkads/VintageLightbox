@@ -1248,12 +1248,10 @@ impl Sessoes {
         self.aberta.as_deref()
     }
 
-    /// 🎞️ As sessões da lista, na ordem dela (id, título): o acervo da Projeção vintage (#99).
-    pub fn sessoes_da_lista(&self) -> Vec<(String, String)> {
-        self.galerias
-            .iter()
-            .map(|g| (g.id.clone(), g.titulo.clone()))
-            .collect()
+    /// 🎞️ As sessões da lista, na ordem dela e no recorte do estúdio: o acervo da Projeção
+    /// vintage (#99), que as filtra pela mesma busca e pelo mesmo período desta tela.
+    pub fn sessoes_da_lista(&self) -> Vec<SessaoFotografica> {
+        self.para_o_core()
     }
 
     /// 🎞️ A porta do site, para a Projeção abrir as sessões e as miniaturas (#99).
