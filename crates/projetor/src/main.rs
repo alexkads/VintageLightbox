@@ -20,7 +20,9 @@
 //! - **Cancelar é fechar a entrada padrão** (ou mandar a linha `cancelar`): vale em todo sistema,
 //!   e o app que fecha no meio cancela sozinho, porque a entrada fecha com ele. O arquivo pela
 //!   metade sai, e o evento é `{"evento":"cancelado"}`.
-//! - `--modelo`: `carrossel-quente`, `desbotado`, `prata`, `sala-3d`. `--formato`: `9x16`
+//! - `--modelo`: `carrossel-quente`, `desbotado`, `prata`, `sala-3d` (o preset). As peças dele se
+//!   trocam por cima: `--cor quente|desbotado|prata`, `--parede escuro|parede|tela|sala-3d`,
+//!   `--chuvisco sim|nao`, `--poeira sim|nao`, `--lente sim|nao`. `--formato`: `9x16`
 //!   (TikTok, Reels, Shorts), `4x5` (feed), `1x1`, `16x9` (YouTube), todos em 1080. A prévia
 //!   sem `--formato` é a 9:16.
 
@@ -29,7 +31,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use projetor::{Formato, Modelo, SEGUNDOS_POR_SLIDE, Versao};
+use projetor::{Ajustes, Formato, Modelo, SEGUNDOS_POR_SLIDE, Versao};
+use ravenrs_effects_video_cli::projector::{Style, Wall};
 use serde_json::{Value, json};
 
 /// O lado maior dos quadros da prévia (o mesmo da Beta).
@@ -79,7 +82,43 @@ struct Pedido {
     formato: Option<Formato>,
     saida: Option<PathBuf>,
     segundos: Option<f64>,
+    cor: Option<Style>,
+    parede: Option<Wall>,
+    chuvisco: Option<bool>,
+    poeira: Option<bool>,
+    lente: Option<bool>,
     fotos: Vec<PathBuf>,
+}
+
+impl Pedido {
+    /// O preset do modelo com as trocas do pedido por cima.
+    fn ajustes(&self, modelo: Modelo) -> Ajustes {
+        let mut a = modelo.ajustes();
+        if let Some(cor) = self.cor {
+            a.estilo = cor;
+        }
+        if let Some(parede) = self.parede {
+            a.parede = parede;
+        }
+        if let Some(v) = self.chuvisco {
+            a.chuvisco = v;
+        }
+        if let Some(v) = self.poeira {
+            a.poeira = v;
+        }
+        if let Some(v) = self.lente {
+            a.lente = v;
+        }
+        a
+    }
+}
+
+fn sim_ou_nao(opcao: &str, v: &str) -> Result<bool, String> {
+    match v {
+        "sim" => Ok(true),
+        "nao" | "não" => Ok(false),
+        _ => Err(format!("{opcao}: sim ou nao, veio {v}")),
+    }
 }
 
 fn ler_pedido(args: &[String]) -> Result<Pedido, String> {
@@ -106,6 +145,19 @@ fn ler_pedido(args: &[String]) -> Result<Pedido, String> {
                     Formato::da_chave(&v).ok_or_else(|| format!("formato desconhecido: {v}"))?,
                 );
             }
+            "--cor" => {
+                let v = valor()?;
+                pedido.cor =
+                    Some(Style::parse(&v).ok_or_else(|| format!("cor desconhecida: {v}"))?);
+            }
+            "--parede" => {
+                let v = valor()?;
+                pedido.parede =
+                    Some(Wall::parse(&v).ok_or_else(|| format!("parede desconhecida: {v}"))?);
+            }
+            "--chuvisco" => pedido.chuvisco = Some(sim_ou_nao(arg, &valor()?)?),
+            "--poeira" => pedido.poeira = Some(sim_ou_nao(arg, &valor()?)?),
+            "--lente" => pedido.lente = Some(sim_ou_nao(arg, &valor()?)?),
             "--segundos" => {
                 let v = valor()?;
                 let s: f64 = v.parse().map_err(|_| format!("segundos inválidos: {v}"))?;
@@ -134,13 +186,14 @@ fn ler_pedido(args: &[String]) -> Result<Pedido, String> {
 
 fn previa(args: &[String]) -> Result<(), String> {
     let pedido = ler_pedido(args)?;
-    let pasta = pedido.pasta.ok_or("falta --pasta")?;
     let modelo = pedido.modelo.ok_or("falta --modelo")?;
+    let ajustes = pedido.ajustes(modelo);
+    let pasta = pedido.pasta.ok_or("falta --pasta")?;
     let segundos = pedido.segundos.unwrap_or(SEGUNDOS_POR_SLIDE);
     let mut aberta = projetor::abrir_previa(
         &pasta,
         &pedido.fotos,
-        modelo,
+        ajustes,
         pedido.formato.unwrap_or(Formato::Celular),
         segundos,
     )?;
@@ -175,8 +228,9 @@ fn previa(args: &[String]) -> Result<(), String> {
 
 fn gerar(args: &[String]) -> Result<(), String> {
     let pedido = ler_pedido(args)?;
-    let pasta = pedido.pasta.ok_or("falta --pasta")?;
     let modelo = pedido.modelo.ok_or("falta --modelo")?;
+    let ajustes = pedido.ajustes(modelo);
+    let pasta = pedido.pasta.ok_or("falta --pasta")?;
     let formato = pedido.formato.ok_or("falta --formato")?;
     let saida = pedido.saida.ok_or("falta --saida")?;
     let segundos = pedido.segundos.unwrap_or(SEGUNDOS_POR_SLIDE);
@@ -200,6 +254,7 @@ fn gerar(args: &[String]) -> Result<(), String> {
 
     let versao = Versao {
         modelo,
+        ajustes,
         formato,
         segundos,
     };
@@ -263,6 +318,29 @@ mod testes {
         assert_eq!(pedido.formato, Some(Formato::Celular));
         assert_eq!(pedido.segundos, Some(3.0));
         assert_eq!(pedido.fotos, [PathBuf::from(&foto)]);
+    }
+
+    #[test]
+    fn as_pecas_do_preset_se_trocam_por_cima() {
+        let pasta = tempfile::tempdir().unwrap();
+        let foto = pasta.path().join("a.jpg");
+        std::fs::write(&foto, b"x").unwrap();
+        let foto = foto.to_string_lossy().into_owned();
+        let pedido = ler_pedido(&args(&[
+            "--chuvisco",
+            "nao",
+            "--cor",
+            "prata",
+            "--parede",
+            "tela",
+            &foto,
+        ]))
+        .unwrap();
+        let a = pedido.ajustes(Modelo::CarrosselQuente);
+        assert!(!a.chuvisco);
+        assert_eq!((a.estilo, a.parede), (Style::Prata, Wall::Tela));
+        assert!(a.lente && a.poeira, "o que não foi trocado fica do preset");
+        assert!(ler_pedido(&args(&["--chuvisco", "talvez", &foto])).is_err());
     }
 
     #[test]

@@ -84,23 +84,54 @@ impl Modelo {
         Self::TODOS.into_iter().find(|m| m.chave() == chave)
     }
 
-    /// O que o motor recebe: as fotos do carrossel, o modelo e o formato.
-    pub fn opcoes(self, carrossel: &Path, formato: Formato, segundos: f64) -> Options {
-        let mut opcoes = Options::new(carrossel);
-        // O carrossel já está na ordem do operador (`001.jpg`, `002.jpg`…).
-        opcoes.order = Order::Name;
-        opcoes.format = formato.do_motor();
-        opcoes.seconds = segundos;
+    /// O preset do modelo: o ponto de partida, que o operador troca peça por peça ([`Ajustes`]).
+    pub fn ajustes(self) -> Ajustes {
         let (estilo, parede, lente, poeira) = match self {
             Self::CarrosselQuente => (Style::Quente, Wall::Parede, true, true),
             Self::DesbotadoAnos60 => (Style::Desbotado, Wall::Tela, true, true),
             Self::Prata => (Style::Prata, Wall::Escuro, false, true),
             Self::SalaEscura3d => (Style::Quente, Wall::Sala3d, false, false),
         };
-        opcoes.style = estilo;
-        opcoes.wall = parede;
-        opcoes.lens = lente;
-        opcoes.dust = poeira;
+        Ajustes {
+            estilo,
+            parede,
+            lente,
+            poeira,
+            chuvisco: true,
+        }
+    }
+
+    /// O que o motor recebe com o preset do modelo, sem troca nenhuma.
+    pub fn opcoes(self, carrossel: &Path, formato: Formato, segundos: f64) -> Options {
+        self.ajustes().opcoes(carrossel, formato, segundos)
+    }
+}
+
+/// 🎛️ As peças de um preset, cada uma trocável (dono, 18/12/2026: *"tem que ter opção de ligar e
+/// desligar o chuvisco"* e *"possibilitar a troca de presets"*): a cor do filme, onde a luz cai,
+/// o chuvisco, a poeira e a lente.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ajustes {
+    pub estilo: Style,
+    pub parede: Wall,
+    pub lente: bool,
+    pub poeira: bool,
+    pub chuvisco: bool,
+}
+
+impl Ajustes {
+    /// O que o motor recebe: as fotos do carrossel, as peças e o formato.
+    pub fn opcoes(self, carrossel: &Path, formato: Formato, segundos: f64) -> Options {
+        let mut opcoes = Options::new(carrossel);
+        // O carrossel já está na ordem do operador (`001.jpg`, `002.jpg`…).
+        opcoes.order = Order::Name;
+        opcoes.format = formato.do_motor();
+        opcoes.seconds = segundos;
+        opcoes.style = self.estilo;
+        opcoes.wall = self.parede;
+        opcoes.lens = self.lente;
+        opcoes.dust = self.poeira;
+        opcoes.grain = self.chuvisco;
         opcoes
     }
 }
@@ -227,7 +258,7 @@ pub struct PreviaAberta {
 pub fn abrir_previa(
     pasta: &Path,
     fotos: &[PathBuf],
-    modelo: Modelo,
+    ajustes: Ajustes,
     formato: Formato,
     segundos: f64,
 ) -> Result<PreviaAberta, String> {
@@ -235,7 +266,7 @@ pub fn abrir_previa(
     let carrossel = montar_carrossel(pasta, fotos)?;
     let mut sessao = Session::start(&Engine::Embedded, pasta, false)
         .map_err(|e| format!("o motor não abriu: {e}"))?;
-    let opcoes = modelo.opcoes(&carrossel, formato, segundos);
+    let opcoes = ajustes.opcoes(&carrossel, formato, segundos);
     let galeria = projector::plan(&opcoes, pasta)?;
     projector::build(&mut sessao, &galeria, &opcoes).map_err(|e| e.to_string())?;
     let comp = projector::output_comp(&mut sessao).map_err(|e| e.to_string())?;
@@ -281,7 +312,10 @@ impl std::fmt::Display for Falha {
 /// Uma versão do vídeo: o modelo de projetor, o formato e quantos segundos cada slide fica.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Versao {
+    /// O preset de partida (dá o nome do arquivo).
     pub modelo: Modelo,
+    /// As peças como o operador deixou.
+    pub ajustes: Ajustes,
     pub formato: Formato,
     pub segundos: f64,
 }
@@ -307,7 +341,7 @@ pub fn gerar(
     let mut sessao = Session::start(&Engine::Embedded, pasta, false)
         .map_err(|e| Falha::Motor(format!("o motor não abriu: {e}")))?;
     let opcoes = versao
-        .modelo
+        .ajustes
         .opcoes(carrossel, versao.formato, versao.segundos);
     let mut parar = || cancelar.load(Ordering::Relaxed);
     let mut ouvir = |passo: &Advance| andamento(passo.fraction(), &passo.message);
@@ -431,6 +465,7 @@ mod testes {
             let mut passos = 0;
             let versao = Versao {
                 modelo,
+                ajustes: modelo.ajustes(),
                 formato,
                 segundos: 2.0,
             };
@@ -490,7 +525,7 @@ mod testes {
         let mut aberta = abrir_previa(
             &previa,
             &fotos,
-            Modelo::DesbotadoAnos60,
+            Modelo::DesbotadoAnos60.ajustes(),
             Formato::Retrato,
             3.0,
         )
@@ -515,6 +550,10 @@ mod testes {
         let cancelar = AtomicBool::new(false);
         let versao = Versao {
             modelo: Modelo::Prata,
+            ajustes: Ajustes {
+                chuvisco: false,
+                ..Modelo::Prata.ajustes()
+            },
             formato: Formato::Tv,
             segundos: 3.0,
         };

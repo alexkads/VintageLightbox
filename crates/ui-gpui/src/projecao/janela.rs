@@ -32,6 +32,7 @@ use domain::value_objects::ExportOptions;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::progress::Progress;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme, Icon};
 use gpui_kit::{
     div, img, prelude::*, px, Context, Entity, FontWeight, ObjectFit, RenderImage, SharedString,
@@ -81,6 +82,66 @@ const MODELOS: [(&str, &str, &str); 4] = [
 ];
 /// O pedaço do nome do arquivo de cada modelo, na ordem de [`MODELOS`].
 const MODELOS_NO_ARQUIVO: [&str; 4] = ["carrossel quente", "desbotado", "prata", "sala 3D"];
+
+/// 🎛️ As cores do filme (a palavra do `--cor` e o nome), trocáveis por cima do preset.
+const CORES: [(&str, &str); 3] = [
+    ("quente", "Quente"),
+    ("desbotado", "Desbotada"),
+    ("prata", "Prata"),
+];
+/// Onde a luz cai (a palavra do `--parede` e o nome).
+const PAREDES: [(&str, &str); 4] = [
+    ("escuro", "No escuro"),
+    ("parede", "Na parede"),
+    ("tela", "Na tela"),
+    ("sala-3d", "Sala 3D"),
+];
+
+/// As peças de um preset, como o operador as deixou: índices de [`CORES`] e [`PAREDES`] e os
+/// três interruptores. Escolher um modelo põe as dele (as mesmas de `projetor::Modelo::ajustes`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Pecas {
+    cor: usize,
+    parede: usize,
+    chuvisco: bool,
+    poeira: bool,
+    lente: bool,
+}
+
+impl Pecas {
+    fn do_modelo(modelo: usize) -> Self {
+        let (cor, parede, lente, poeira) = match modelo {
+            0 => (0, 1, true, true),
+            1 => (1, 2, true, true),
+            2 => (2, 0, false, true),
+            _ => (0, 3, false, false),
+        };
+        Self {
+            cor,
+            parede,
+            chuvisco: true,
+            poeira,
+            lente,
+        }
+    }
+
+    /// As opções da linha de comando, por cima do `--modelo`.
+    fn args(self) -> Vec<String> {
+        let sim = |v: bool| if v { "sim" } else { "nao" }.to_string();
+        vec![
+            "--cor".into(),
+            CORES[self.cor].0.into(),
+            "--parede".into(),
+            PAREDES[self.parede].0.into(),
+            "--chuvisco".into(),
+            sim(self.chuvisco),
+            "--poeira".into(),
+            sim(self.poeira),
+            "--lente".into(),
+            sim(self.lente),
+        ]
+    }
+}
 
 /// Os formatos: a palavra do `--formato` (que é também o pedaço do nome do arquivo) e o nome.
 /// 📱 Todos os formatos do TikTok, do Instagram e do YouTube, em 1080, o vertical primeiro: a
@@ -207,6 +268,8 @@ pub struct Projecao {
     modelo: usize,
     /// O formato escolhido (de [`FORMATOS`]): a prévia já toca nele, e "Gerar" grava nele.
     formato: usize,
+    /// As peças do preset, trocáveis uma a uma.
+    pecas: Pecas,
     previa: Previa,
     programa_da_previa: Option<Aberto>,
     revisao: u64,
@@ -266,6 +329,7 @@ impl Projecao {
             reveladas: Vec::new(),
             modelo: 0,
             formato: 0,
+            pecas: Pecas::do_modelo(0),
             previa: Previa::Nada,
             programa_da_previa: None,
             revisao: 0,
@@ -661,6 +725,7 @@ impl Projecao {
             "--segundos".into(),
             SEGUNDOS_POR_SLIDE.to_string(),
         ];
+        args.extend(self.pecas.args());
         args.extend(
             self.reveladas
                 .iter()
@@ -718,6 +783,7 @@ impl Projecao {
             "--saida".into(),
             gerando.to_string_lossy().into_owned(),
         ];
+        args.extend(self.pecas.args());
         args.extend(
             self.reveladas
                 .iter()
@@ -1300,7 +1366,7 @@ impl Projecao {
         // ── À esquerda: o modelo e o formato ──
         let modelos = v_flex()
             .gap(px(6.))
-            .child(Self::secao("Modelo", cx))
+            .child(Self::secao("Preset", cx))
             .children(MODELOS.iter().enumerate().map(|(i, (_, nome, descricao))| {
                 let aceso = i == self.modelo;
                 estilo::opcao_do_dialogo(SharedString::from(format!("projecao-modelo-{i}")), cx)
@@ -1313,12 +1379,115 @@ impl Projecao {
                             .child(*descricao),
                     )
                     .on_click(cx.listener(move |tela, _, _, cx| {
-                        if tela.modelo != i && tela.geracao.is_none() {
+                        if tela.geracao.is_none()
+                            && (tela.modelo != i || tela.pecas != Pecas::do_modelo(i))
+                        {
                             tela.modelo = i;
+                            tela.pecas = Pecas::do_modelo(i);
                             tela.montar_a_previa(cx);
                         }
                     }))
             }));
+        // As peças do preset: cada uma se troca sem mexer nas outras.
+        let trocar = |tela: &mut Self, nova: Pecas, cx: &mut Context<Self>| {
+            if tela.geracao.is_none() && tela.pecas != nova {
+                tela.pecas = nova;
+                tela.montar_a_previa(cx);
+            }
+        };
+        let pecas = self.pecas;
+        let botoes = |id: &'static str,
+                      nomes: &[(&'static str, &'static str)],
+                      aceso: usize,
+                      escolher: fn(Pecas, usize) -> Pecas,
+                      cx: &mut Context<Self>| {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.))
+                .children(nomes.iter().enumerate().map(|(i, (_, nome))| {
+                    let id = SharedString::from(format!("{id}-{i}"));
+                    let botao = if i == aceso {
+                        estilo::botao_secundario_pequeno(id, cx)
+                    } else {
+                        estilo::botao_contorno_pequeno(id, cx)
+                    };
+                    botao
+                        .child(*nome)
+                        .on_click(cx.listener(move |tela, _, _, cx| {
+                            let nova = escolher(tela.pecas, i);
+                            trocar(tela, nova, cx)
+                        }))
+                }))
+        };
+        let interruptor = |id: &'static str,
+                           nome: &'static str,
+                           ligado: bool,
+                           virar: fn(Pecas, bool) -> Pecas,
+                           cx: &mut Context<Self>| {
+            h_flex()
+                .justify_between()
+                .child(div().text_sm().child(nome))
+                .child(
+                    Switch::new(id)
+                        .checked(ligado)
+                        .accessibility_label(nome)
+                        .on_change(cx.listener(move |tela, marcado: &bool, _, cx| {
+                            let nova = virar(tela.pecas, *marcado);
+                            trocar(tela, nova, cx)
+                        })),
+                )
+        };
+        let ajustes = v_flex()
+            .gap(px(10.))
+            .child(Self::secao("Ajustes", cx))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(tema.muted_foreground)
+                    .child("Cor do filme"),
+            )
+            .child(botoes(
+                "projecao-cor",
+                &CORES,
+                pecas.cor,
+                |p, i| Pecas { cor: i, ..p },
+                cx,
+            ))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(tema.muted_foreground)
+                    .child("Onde a luz cai"),
+            )
+            .child(botoes(
+                "projecao-parede",
+                &PAREDES,
+                pecas.parede,
+                |p, i| Pecas { parede: i, ..p },
+                cx,
+            ))
+            .child(interruptor(
+                "projecao-chuvisco",
+                "Chuvisco do filme",
+                pecas.chuvisco,
+                |p, v| Pecas { chuvisco: v, ..p },
+                cx,
+            ))
+            .child(interruptor(
+                "projecao-poeira",
+                "Poeira no slide",
+                pecas.poeira,
+                |p, v| Pecas { poeira: v, ..p },
+                cx,
+            ))
+            .child(interruptor(
+                "projecao-lente",
+                "Curva da lente",
+                pecas.lente,
+                |p, v| Pecas { lente: v, ..p },
+                cx,
+            ));
         let formatos = v_flex()
             .gap(px(6.))
             .child(Self::secao("Formato", cx))
@@ -1398,6 +1567,7 @@ impl Projecao {
             .overflow_y_scroll()
             .gap(px(20.))
             .child(modelos)
+            .child(ajustes)
             .child(formatos);
 
         // ── No meio: o palco, na proporção do formato ──
@@ -1494,10 +1664,27 @@ impl Projecao {
             .rounded(crate::tema::canto(8.))
             .border_1()
             .border_color(tema.border)
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(
+                if self.pecas == Pecas::do_modelo(self.modelo) {
+                    MODELOS[self.modelo].1.to_string()
+                } else {
+                    format!("{} (ajustado)", MODELOS[self.modelo].1)
+                },
+            ))
             .child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(MODELOS[self.modelo].1),
+                    .text_sm()
+                    .text_color(tema.muted_foreground)
+                    .child(format!(
+                        "Cor {} · {} · chuvisco {}",
+                        CORES[self.pecas.cor].1.to_lowercase(),
+                        PAREDES[self.pecas.parede].1.to_lowercase(),
+                        if self.pecas.chuvisco {
+                            "ligado"
+                        } else {
+                            "desligado"
+                        }
+                    )),
             )
             .child(
                 div()
