@@ -31,10 +31,13 @@ use biblioteca_core::sessoes::{self as lista, Criterio, FaixaDeDatas, SessaoFoto
 use domain::entities::Preset;
 use domain::services::pos_venda::{GaleriaAberta, Sessao};
 use domain::value_objects::ExportOptions;
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::switch::Switch;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme, Icon};
 use gpui_kit::{
     div, img, prelude::*, px, Context, Entity, FontWeight, ObjectFit, RenderImage, SharedString,
@@ -1145,6 +1148,81 @@ impl Projecao {
         }
     }
 
+    /// A lista suspensa da revelação das `alvos`: "A da sessão" e as predefinições da Revelação.
+    /// Mostra a comum a todas, ou "Várias". Sem foto do site entre elas, não aparece.
+    fn menu_de_revelacao(
+        &self,
+        chave: String,
+        alvos: Vec<String>,
+        destaque: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        let nomes: Vec<String> = self
+            .fontes
+            .as_ref()?
+            .presets
+            .iter()
+            .map(|p| p.name.clone())
+            .collect();
+        let alvos: Vec<String> = alvos
+            .into_iter()
+            .filter(|id| matches!(self.itens.get(id).map(|i| &i.fonte), Some(Fonte::Site(_))))
+            .collect();
+        if nomes.is_empty() || alvos.is_empty() {
+            return None;
+        }
+        let atuais: HashSet<Option<usize>> = alvos
+            .iter()
+            .map(|id| self.revelacoes.get(id).copied())
+            .collect();
+        let comum = (atuais.len() == 1).then(|| atuais.into_iter().next().flatten());
+        let rotulo = match comum {
+            Some(None) => "A da sessão".to_string(),
+            Some(Some(i)) => nomes.get(i).cloned().unwrap_or_default(),
+            None => "Várias".to_string(),
+        };
+        let tela = cx.entity().downgrade();
+        Some(
+            (if destaque {
+                estilo::botao_contorno_pequeno(SharedString::from(chave), cx)
+                    .icon(Icon::new(Icone::SlidersHorizontal))
+            } else {
+                gpui_kit::component::button::Button::new(SharedString::from(chave))
+                    .ghost()
+                    .xsmall()
+            })
+            .child(
+                h_flex()
+                    .gap(px(4.))
+                    .max_w(px(200.))
+                    .child(div().truncate().child(rotulo))
+                    .child(Icon::new(Icone::ChevronsUpDown).size(px(12.))),
+            )
+            .dropdown_menu(move |menu, _window, _cx| {
+                let opcao = |nome: String, preset: Option<usize>| {
+                    let tela = tela.clone();
+                    let alvos = alvos.clone();
+                    PopupMenuItem::new(nome)
+                        .checked(comum == Some(preset))
+                        .on_click(move |_, _, cx| {
+                            let _ = tela.update(cx, |tela, cx| {
+                                tela.trocar_revelacao(alvos.clone(), preset, cx)
+                            });
+                        })
+                };
+                let menu = menu
+                    .scrollable(true)
+                    .max_h(px(420.))
+                    .item(opcao("A da sessão".into(), None))
+                    .separator();
+                nomes.iter().enumerate().fold(menu, |menu, (i, nome)| {
+                    menu.item(opcao(nome.clone(), Some(i)))
+                })
+            })
+            .into_any_element(),
+        )
+    }
+
     /// A predefinição trocada da foto `id`, se há.
     fn preset_da(&self, id: &str) -> Option<&Preset> {
         let i = *self.revelacoes.get(id)?;
@@ -1168,9 +1246,8 @@ impl Projecao {
                 None => self.revelacoes.remove(&id),
             };
             self.grandes.remove(&id);
-            if self.zoom.as_deref() == Some(id.as_str()) {
-                self.abrir_zoom(id, cx);
-            }
+            // Revela já com a nova: a miniatura da lista e o zoom mostram a troca.
+            self.revelar_grande(id, cx);
         }
         cx.notify();
     }
@@ -1183,6 +1260,12 @@ impl Projecao {
     /// Abre a foto `id` no zoom e pede a revelada grande dela (a mesma que o vídeo vai usar).
     fn abrir_zoom(&mut self, id: String, cx: &mut Context<Self>) {
         self.zoom = Some(id.clone());
+        self.revelar_grande(id, cx);
+    }
+
+    /// Revela a foto `id` em tamanho grande (com a revelação trocada, se há), para o zoom e para
+    /// a miniatura da lista do vídeo.
+    fn revelar_grande(&mut self, id: String, cx: &mut Context<Self>) {
         if !self.grandes.contains_key(&id) && !self.zoom_destinos.values().any(|v| v == &id) {
             match self.itens.get(&id).map(|i| i.fonte.clone()) {
                 Some(Fonte::Site(vm)) => {
@@ -1771,7 +1854,13 @@ impl Projecao {
                     .unwrap_or_default();
                 let tirar = id.clone();
                 let ampliar = id.clone();
-                let miniatura = self.miniaturas.get(id).cloned().flatten();
+                // Com a revelação trocada, a miniatura mostra a foto com ela (a grande, já revelada).
+                let miniatura = self
+                    .revelacoes
+                    .contains_key(id)
+                    .then(|| self.grandes.get(id).cloned().flatten())
+                    .flatten()
+                    .or_else(|| self.miniaturas.get(id).cloned().flatten());
                 let arrasto = ArrastoDaFoto {
                     id: id.clone(),
                     nome: SharedString::from(nome.clone()),
@@ -1834,14 +1923,13 @@ impl Projecao {
                             .flex_1()
                             .min_w_0()
                             .child(div().truncate().text_sm().child(nome))
-                            // A revelação trocada, para ver de olho qual foto vai diferente.
-                            .children(self.preset_da(id).map(|p| {
-                                div()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(tema.muted_foreground)
-                                    .child(p.name.clone())
-                            })),
+                            // 🎨 A revelação desta foto, à vista e trocável ali mesmo.
+                            .children(self.menu_de_revelacao(
+                                format!("projecao-revelacao-da-{i}"),
+                                vec![id.clone()],
+                                false,
+                                cx,
+                            )),
                     )
                     .child(
                         estilo::botao_icone_pequeno(
@@ -1890,6 +1978,25 @@ impl Projecao {
                             })),
                     ),
             )
+            // 🎨 A revelação de todas as fotos do vídeo de uma vez (dono, 18/12/2026: *"eu não vi a
+            // troca de presets"* — ela morava só no zoom).
+            .children((total > 0).then(|| {
+                h_flex()
+                    .gap(px(8.))
+                    .items_center()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(tema.muted_foreground)
+                            .child("Revelação das fotos"),
+                    )
+                    .children(self.menu_de_revelacao(
+                        "projecao-revelacao-de-todas".into(),
+                        self.escolhidas.clone(),
+                        true,
+                        cx,
+                    ))
+            }))
             .child(lista)
             .child(div().text_sm().child("Nome do vídeo"))
             .child(estilo::campo(Input::new(&self.nome)))
