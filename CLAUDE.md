@@ -348,6 +348,15 @@ ou pelas Configurações, e volta quando quiser. O roteiro, as regras e como vol
   sempre (#66). A chave do dono (`docs/beta-ravenrs.json` do `main`) decide o popup de
   anúncio e a preparação automática.
 
+## 🎞️ A Projeção vintage no app de sempre (`crates/projetor`, desde a #99)
+
+O vídeo de projetor de slides da Beta, também no `ui-gpui`: a tela é gpui-kit
+(`crates/ui-gpui/src/projecao/`, janela própria), e o motor roda no `vintagelightbox-projetor`,
+um programa à parte em **workspace próprio** (RavenRS, Rust 1.95). O instalador o compila depois do
+app (`target-projetor`) e o põe ao lado do executável; **se ele falhar, o app atualiza igual** e a
+Projeção diz que não está disponível. Em desenvolvimento, `VLB_PROJETOR=<binário>` aponta outro.
+Compile e teste com `--manifest-path crates/projetor/Cargo.toml`; o `make testar` não o inclui.
+
 ## 🎙️ Avisos falados: vozes gravadas (skill `vozes-gravadas`)
 
 Todo aviso que fala usa uma **frase gravada uma vez** com o Kokoro 82M (voz `pm_santa`), comprimida em

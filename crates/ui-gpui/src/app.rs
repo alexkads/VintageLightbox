@@ -7810,7 +7810,7 @@ fn local_para_a_grade(foto: &PhotoViewModel, ordem: i64) -> biblioteca_core::ace
     }
 }
 
-fn do_site_para_a_grade(
+pub(crate) fn do_site_para_a_grade(
     foto: &domain::services::pos_venda::FotoDaGaleria,
     sessao_id: Option<String>,
 ) -> PhotoViewModel {

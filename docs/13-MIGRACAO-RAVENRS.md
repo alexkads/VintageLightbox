@@ -233,9 +233,17 @@ repetido em `crates/ui-ravenrs/src/troca.rs`, e o teste cruzado
 
 As fotos do cliente viram o vídeo de um projetor de slides antigo, com a troca do carrossel, o
 clack, a luz da lâmpada e a cor de filme. Usa o motor do EffectCraft embutido (`ravenrs-effects`),
-pela lib `ravenrs-effects-video-cli` do RavenRS, no mesmo processo e no mesmo `rev`. É função
-nova, só da Beta: exceção declarada à decisão 0 da #51. O app de sempre não ganha nada, e a regra 0
-continua valendo.
+pela lib `ravenrs-effects-video-cli` do RavenRS, no mesmo processo e no mesmo `rev`. Nasceu
+como função só da Beta (exceção declarada à decisão 0 da #51).
+
+🎞️ **Desde a #99 (dono, 18/12/2026) ela existe também no app de sempre**, com a tela em gpui-kit
+(`crates/ui-gpui/src/projecao/`, janela própria aberta pelo botão "Projeção vintage" do pé da barra
+lateral). O motor não entra no `ui-gpui`: roda no `vintagelightbox-projetor` (`crates/projetor`,
+workspace à parte, o mesmo `rev`), que o instalador compila depois do app e põe ao lado dele. Uma
+falha dessa compilação não segura a atualização: a Projeção só diz que não está disponível na
+máquina. O programa conversa por linhas JSON (`previa`, `gerar`, cancelar fechando a entrada); o
+cabeçalho de `crates/projetor/src/main.rs` é o contrato. A regra das fotos e dos nomes dos vídeos é
+a mesma nas duas interfaces.
 
 - **Não fica presa a uma sessão** (#68; dono, 12/12/2026: *"eu poderia pegar várias fotos de
   outras sessões para fazer um compilado e colocar em nosso Instagram"*).

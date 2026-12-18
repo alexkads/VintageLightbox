@@ -1248,6 +1248,17 @@ impl Sessoes {
         self.aberta.as_deref()
     }
 
+    /// 🎞️ As sessões da lista, na ordem dela e no recorte do estúdio: o acervo da Projeção
+    /// vintage (#99), que as filtra pela mesma busca e pelo mesmo período desta tela.
+    pub fn sessoes_da_lista(&self) -> Vec<SessaoFotografica> {
+        self.para_o_core()
+    }
+
+    /// 🎞️ A porta do site, para a Projeção abrir as sessões e as miniaturas (#99).
+    pub fn publicador(&self) -> Arc<dyn Publicador> {
+        self.publicador.clone()
+    }
+
     pub fn quantas(&self) -> usize {
         self.galerias.len()
     }

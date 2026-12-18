@@ -713,6 +713,30 @@ impl Aplicativo {
             .footer(
                 v_flex()
                     .w_full()
+                    .child(crate::projecao::botao_da_barra(
+                        aberto,
+                        {
+                            let raiz = cx.entity().downgrade();
+                            move |cx| {
+                                let Some(app) = raiz.upgrade() else { return };
+                                let app = app.read(cx);
+                                let sessoes = app.sessoes.read(cx);
+                                let fontes = crate::projecao::Fontes {
+                                    raiz: raiz.clone(),
+                                    publicador: sessoes.publicador(),
+                                    exportador: app.exportacao.read(cx).exportador(),
+                                    sessoes: sessoes.sessoes_da_lista(),
+                                    presets: app.revelacao.read(cx).lista_de_presets(),
+                                };
+                                let aberta = app
+                                    .sessao_aberta
+                                    .clone()
+                                    .or_else(|| sessoes.aberta().map(str::to_owned));
+                                crate::projecao::abrir(Some(fontes), aberta, cx);
+                            }
+                        },
+                        cx,
+                    ))
                     .children(crate::beta_ravenrs::botao_da_barra(aberto, cx))
                     .child(self.botao_da_conta(cx)),
             )

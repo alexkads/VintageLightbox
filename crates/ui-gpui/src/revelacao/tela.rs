@@ -592,6 +592,12 @@ struct Origem {
 }
 
 impl Revelacao {
+    /// 🎞️ As predefinições (sistema e operador), para a Projeção vintage trocar a revelação das
+    /// fotos do vídeo (#99).
+    pub fn lista_de_presets(&self) -> Vec<Preset> {
+        self.presets.clone()
+    }
+
     pub fn nova(
         previews: Arc<PreviewManager>,
         gravador: Arc<dyn Gravador>,
