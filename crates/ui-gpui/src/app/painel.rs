@@ -716,16 +716,22 @@ impl Aplicativo {
                     .child(crate::projecao::botao_da_barra(
                         aberto,
                         {
-                            let sessoes = self.sessoes.downgrade();
+                            let raiz = cx.entity().downgrade();
                             move |cx| {
-                                let (titulos, aberta) = sessoes
-                                    .upgrade()
-                                    .map(|s| {
-                                        let s = s.read(cx);
-                                        (s.titulos(), s.aberta().map(str::to_owned))
-                                    })
-                                    .unwrap_or_default();
-                                crate::projecao::abrir(titulos, aberta, cx);
+                                let Some(app) = raiz.upgrade() else { return };
+                                let app = app.read(cx);
+                                let sessoes = app.sessoes.read(cx);
+                                let fontes = crate::projecao::Fontes {
+                                    raiz: raiz.clone(),
+                                    publicador: sessoes.publicador(),
+                                    exportador: app.exportacao.read(cx).exportador(),
+                                    sessoes: sessoes.sessoes_da_lista(),
+                                };
+                                let aberta = app
+                                    .sessao_aberta
+                                    .clone()
+                                    .or_else(|| sessoes.aberta().map(str::to_owned));
+                                crate::projecao::abrir(Some(fontes), aberta, cx);
                             }
                         },
                         cx,

@@ -6,22 +6,23 @@
 //! ```text
 //! vintagelightbox-projetor --versao
 //!
-//! vintagelightbox-projetor previa --pasta P --modelo M [--segundos S] FOTO...
+//! vintagelightbox-projetor previa --pasta P --modelo M [--formato F] [--segundos S] FOTO...
 //!   ← {"evento":"aberta","segundos":12.5,"slides":3}
 //!   → 1500                      (um momento em milissegundos, por linha, na entrada)
 //!   ← {"evento":"quadro","ms":1500,"arquivo":"P/.quadros/1500.png"}
 //!
 //! vintagelightbox-projetor gerar --pasta P --modelo M --formato F --saida X [--segundos S] FOTO...
 //!   ← {"evento":"andamento","fracao":0.42,"mensagem":"…"}
-//!   ← {"evento":"pronto","arquivo":"X","slides":3,"segundos":12.5,"largura":1280,"altura":720}
+//!   ← {"evento":"pronto","arquivo":"X","slides":3,"segundos":12.5,"largura":1080,"altura":1920}
 //! ```
 //!
 //! - Qualquer falha é `{"evento":"falhou","motivo":"…"}`, e a saída é 1.
 //! - **Cancelar é fechar a entrada padrão** (ou mandar a linha `cancelar`): vale em todo sistema,
 //!   e o app que fecha no meio cancela sozinho, porque a entrada fecha com ele. O arquivo pela
 //!   metade sai, e o evento é `{"evento":"cancelado"}`.
-//! - `--modelo`: `carrossel-quente`, `desbotado`, `prata`, `sala-3d`. `--formato`: `16x9`,
-//!   `9x16`, `1x1`.
+//! - `--modelo`: `carrossel-quente`, `desbotado`, `prata`, `sala-3d`. `--formato`: `9x16`
+//!   (TikTok, Reels, Shorts), `4x5` (feed), `1x1`, `16x9` (YouTube), todos em 1080. A prévia
+//!   sem `--formato` é a 9:16.
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -136,7 +137,13 @@ fn previa(args: &[String]) -> Result<(), String> {
     let pasta = pedido.pasta.ok_or("falta --pasta")?;
     let modelo = pedido.modelo.ok_or("falta --modelo")?;
     let segundos = pedido.segundos.unwrap_or(SEGUNDOS_POR_SLIDE);
-    let mut aberta = projetor::abrir_previa(&pasta, &pedido.fotos, modelo, segundos)?;
+    let mut aberta = projetor::abrir_previa(
+        &pasta,
+        &pedido.fotos,
+        modelo,
+        pedido.formato.unwrap_or(Formato::Celular),
+        segundos,
+    )?;
     let quadros = pasta.join(".quadros");
     if quadros.exists() {
         let _ = std::fs::remove_dir_all(&quadros);

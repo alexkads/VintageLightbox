@@ -25,7 +25,7 @@ path = "src/main.rs"
 
 [dependencies]
 # 🔒 No mesmo `rev` da Beta (`crates/ui-ravenrs/Cargo.toml`): as duas montam o mesmo vídeo.
-ravenrs-effects-video-cli = { git = "https://github.com/alexkads/RavenRS", rev = "050b448a41e9b7f66d52cf88a4fc22502c34a88b" }
+ravenrs-effects-video-cli = { git = "https://github.com/alexkads/RavenRS", rev = "5c281e561c085f70b1325acbe2dec1ab37f6d3c8" }
 serde_json = "1"
 
 [dev-dependencies]

@@ -780,6 +780,11 @@ impl Exportacao {
     }
 
     /// Volta o destino para a pasta Downloads — o "Limpar" do site.
+    /// 🎞️ Quem revela as fotos do site, para a Projeção vintage usar o mesmo caminho (#99).
+    pub fn exportador(&self) -> Arc<dyn Exportador> {
+        self.exportador.clone()
+    }
+
     pub fn voltar_aos_downloads(&mut self, cx: &mut Context<Self>) {
         self.pasta = Some(preferencias::pasta_dos_downloads());
         self.lembrar(cx);

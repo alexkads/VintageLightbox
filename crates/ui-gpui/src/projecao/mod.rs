@@ -22,11 +22,9 @@ pub mod catalogo;
 mod janela;
 pub mod programa;
 
-use std::collections::HashMap;
-
 use gpui_kit::{div, prelude::*, px, AnyElement, AnyWindowHandle, App, Global};
 
-pub use janela::Projecao;
+pub use janela::{Fontes, Projecao};
 
 use crate::estilo;
 
@@ -39,9 +37,10 @@ struct JanelaDaProjecao(Option<AnyWindowHandle>);
 
 impl Global for JanelaDaProjecao {}
 
-/// Abre a janela da Projeção (ou traz à frente a que já está aberta). `titulos` dá o nome de
-/// cada sessão pelo id; `sessao` é a aberta na lista, cujas fotos já vêm escolhidas.
-pub fn abrir(titulos: HashMap<String, String>, sessao: Option<String>, cx: &mut App) {
+/// Abre a janela da Projeção (ou traz à frente a que já está aberta). `fontes` são as sessões do
+/// site e o "Exportar" do app (sem elas, só o catálogo deste computador); `sessao` é a aberta na
+/// lista, cujas fotos já vêm escolhidas.
+pub fn abrir(fontes: Option<Fontes>, sessao: Option<String>, cx: &mut App) {
     let aberta = cx.default_global::<JanelaDaProjecao>().0;
     if let Some(janela) = aberta {
         if janela
@@ -69,7 +68,7 @@ pub fn abrir(titulos: HashMap<String, String>, sessao: Option<String>, cx: &mut 
     };
     let catalogo = infrastructure::paths::AppPaths::catalog_root();
     match cx.open_window(opcoes, |window, cx| {
-        let projecao = cx.new(|cx| Projecao::nova(catalogo, titulos, sessao, window, cx));
+        let projecao = cx.new(|cx| Projecao::nova(catalogo, fontes, sessao, window, cx));
         cx.new(|cx| gpui_kit::component::Root::new(projecao, window, cx))
     }) {
         Ok(janela) => cx.set_global(JanelaDaProjecao(Some(janela.into()))),

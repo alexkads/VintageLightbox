@@ -12,8 +12,6 @@
 //! Sem `VLB_CATALOG`, abre o catálogo do balcão: a Projeção só lê dele e revela para a pasta
 //! `Projeção/` ao lado, como no app.
 
-use std::collections::HashMap;
-
 use gpui_kit::App;
 use ui_gpui::tema;
 
@@ -28,7 +26,7 @@ fn main() {
                 None,
                 cx,
             );
-            ui_gpui::projecao::abrir(HashMap::new(), None, cx);
+            ui_gpui::projecao::abrir(None, None, cx);
             // Fechar a janela encerra.
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {

@@ -1248,13 +1248,17 @@ impl Sessoes {
         self.aberta.as_deref()
     }
 
-    /// 🎞️ O título de cada sessão da lista pelo id, para a Projeção vintage nomear as sessões
-    /// das fotos deste computador (#99).
-    pub fn titulos(&self) -> std::collections::HashMap<String, String> {
+    /// 🎞️ As sessões da lista, na ordem dela (id, título): o acervo da Projeção vintage (#99).
+    pub fn sessoes_da_lista(&self) -> Vec<(String, String)> {
         self.galerias
             .iter()
             .map(|g| (g.id.clone(), g.titulo.clone()))
             .collect()
+    }
+
+    /// 🎞️ A porta do site, para a Projeção abrir as sessões e as miniaturas (#99).
+    pub fn publicador(&self) -> Arc<dyn Publicador> {
+        self.publicador.clone()
     }
 
     pub fn quantas(&self) -> usize {

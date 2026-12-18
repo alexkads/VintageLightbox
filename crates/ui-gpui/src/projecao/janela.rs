@@ -1,34 +1,51 @@
 //! 🪟 A janela da Projeção vintage (#99), em duas etapas, como a da Beta:
 //!
-//! 1. **Escolha:** à esquerda, as sessões com fotos neste computador; no meio, as fotos da sessão
-//!    marcada, cada uma com a caixa de marcar; à direita, as escolhidas na ordem do vídeo (setas
-//!    para mudar a ordem) e o nome do vídeo. "Montar projeção" revela as fotos e abre o projetor.
+//! 1. **Escolha:** à esquerda, as sessões; no meio, as fotos da sessão marcada, cada uma com a
+//!    caixa de marcar; à direita, as escolhidas na ordem do vídeo (setas para mudar a ordem) e o
+//!    nome do vídeo. "Montar projeção" revela as fotos e abre o projetor.
 //! 2. **Projetor:** os quatro modelos, a prévia tocando (640 px, de meio em meio segundo) e os
 //!    três formatos do vídeo, um por vez, com andamento e Cancelar. Os vídeos prontos ficam
 //!    listados, com "Mostrar na pasta".
 //!
-//! Tudo o que demora (ler o catálogo, as miniaturas, revelar, o motor) roda fora da janela e
-//! volta por um canal que a janela colhe a cada [`PASSO`].
+//! # As sessões vêm do site
+//!
+//! 🚨 A primeira versão só lia o catálogo deste computador, e o dono abriu a janela no Mac dele
+//! com dezenas de sessões no site e leu *"Ainda não há fotos neste computador"* (18/12/2026). As
+//! fotos das sessões dos clientes moram no **pós-venda**: a lista é a das Sessões do app, cada
+//! sessão abre pelo mesmo `abrir_galeria` da tela da sessão, a miniatura vem pela mesma porta, e a
+//! foto sai revelada pelo **mesmo caminho do "Exportar"** ([`Exportador`]), sempre limpa: o vídeo é
+//! publicação do estúdio, não entrega ao cliente, e a prévia marcada saía "zebrada" (18/12/2026).
+//! As fotos importadas neste computador sem sessão no site entram por último, pelo catálogo.
+//!
+//! Tudo o que demora roda fora da janela e volta por canais que a janela colhe a cada [`PASSO`].
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::Duration;
 
+use adapters::view_models::PhotoViewModel;
+use domain::services::pos_venda::{GaleriaAberta, Sessao};
+use domain::value_objects::ExportOptions;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme, Icon};
 use gpui_kit::{
     div, img, prelude::*, px, Context, Entity, FontWeight, ObjectFit, RenderImage, SharedString,
-    Task, Window,
+    Task, WeakEntity, Window,
 };
 
 use super::catalogo::{self, FotoDaProjecao, FotoDoCatalogo, Origem};
 use super::programa::{self, Aberto, Evento};
+use crate::app::Aplicativo;
 use crate::estilo;
+use crate::exportacao::porta::{self as exportar, Andamento, Exportador, Saida};
+use crate::pos_venda::porta::{Publicador, Recado as DoSite};
 use crate::recursos::Icone;
+use crate::revelacao::persistencia;
 
 /// De quanto em quanto a janela colhe o que chegou e anda a prévia.
 const PASSO: Duration = Duration::from_millis(100);
@@ -40,6 +57,8 @@ const FOTOS_NA_GRADE: usize = 240;
 const LADO_DA_MINIATURA: f32 = 132.;
 /// Segundos de cada slide (o padrão do motor).
 const SEGUNDOS_POR_SLIDE: f64 = 5.0;
+/// O lado maior da foto revelada para o vídeo (o maior formato é 1280, com folga para a sala 3D).
+const LADO_MAIOR: u32 = 1920;
 
 /// Os modelos de projetor: a palavra do `--modelo`, o nome e a linha de baixo (os mesmos da Beta).
 const MODELOS: [(&str, &str, &str); 4] = [
@@ -64,34 +83,73 @@ const MODELOS: [(&str, &str, &str); 4] = [
 const MODELOS_NO_ARQUIVO: [&str; 4] = ["carrossel quente", "desbotado", "prata", "sala 3D"];
 
 /// Os formatos: a palavra do `--formato` (que é também o pedaço do nome do arquivo) e o nome.
-const FORMATOS: [(&str, &str); 3] = [
-    ("16x9", "16:9 · TV"),
-    ("9x16", "9:16 · Reels e Stories"),
-    ("1x1", "1:1 · feed do Instagram"),
+/// 📱 Todos os formatos do TikTok, do Instagram e do YouTube, em 1080, o vertical primeiro: a
+/// Projeção existe para as publicações do estúdio (dono, 18/12/2026: *"preciso gerar mais
+/// publicações e mídias sociais"* e *"temos que ter todos os formatos"*). A palavra do
+/// `--formato`, a proporção, onde se publica e o tamanho.
+const FORMATOS: [(&str, &str, &str, (u32, u32)); 4] = [
+    (
+        "9x16",
+        "9:16",
+        "TikTok, Reels, Stories e Shorts",
+        (1080, 1920),
+    ),
+    (
+        "4x5",
+        "4:5",
+        "Feed do Instagram e do Facebook",
+        (1080, 1350),
+    ),
+    ("1x1", "1:1", "Quadrado do feed", (1080, 1080)),
+    ("16x9", "16:9", "YouTube e TV", (1920, 1080)),
 ];
+
+/// O que a Projeção usa do app: as sessões do site e o "Exportar". Sem elas (o binário avulso),
+/// só o catálogo deste computador.
+pub struct Fontes {
+    /// Quem tem a conta do site (lida na hora de cada pedido: ela renova sozinha).
+    pub raiz: WeakEntity<Aplicativo>,
+    pub publicador: Arc<dyn Publicador>,
+    pub exportador: Arc<dyn Exportador>,
+    /// As sessões da lista do app, na ordem dela: (id, título).
+    pub sessoes: Vec<(String, String)>,
+}
 
 /// O que volta dos trabalhos de fundo.
 enum Recado {
     Catalogo(Result<Vec<FotoDoCatalogo>, String>),
     Miniatura(String, Option<Arc<RenderImage>>),
-    Revelando(usize, usize),
+    Revelando(usize),
     Reveladas(Result<Vec<FotoDaProjecao>, String>),
     /// Da prévia de uma montagem (`revisao`): os quadros chegam já decodificados.
     DaPrevia(u64, Evento, Option<Arc<RenderImage>>),
     DaGeracao(Evento),
 }
 
-/// Uma sessão do catálogo, com as fotos dela (índices no catálogo).
-struct Grupo {
-    sessao: Option<String>,
-    titulo: String,
-    fotos: Vec<usize>,
+/// De onde vem uma foto da escolha.
+#[derive(Clone)]
+enum Fonte {
+    /// Do catálogo deste computador: a miniatura no disco.
+    Local(PathBuf),
+    /// Do site: a foto como a grade da sessão a tem (com a revelação e se foi levada).
+    Site(Box<PhotoViewModel>),
 }
 
-enum Catalogo {
-    Lendo,
-    Pronto(Vec<FotoDoCatalogo>),
-    Falhou(String),
+/// Uma foto que pode entrar no vídeo.
+#[derive(Clone)]
+struct Item {
+    nome: String,
+    fonte: Fonte,
+}
+
+/// Uma sessão da lista.
+struct Grupo {
+    titulo: String,
+    /// A sessão no site; `None` = fotos deste computador.
+    galeria: Option<String>,
+    /// Os ids das fotos, na ordem da sessão. `None` = ainda não abriu.
+    itens: Option<Vec<String>>,
+    falhou: Option<String>,
 }
 
 enum Etapa {
@@ -116,23 +174,39 @@ struct Geracao {
     mensagem: String,
 }
 
+/// A revelação das escolhidas, nas duas fontes ao mesmo tempo.
+#[derive(Default)]
+struct Revelacao {
+    locais: Option<Vec<FotoDaProjecao>>,
+    /// Do site: o destino de cada uma pelo id da escolha.
+    do_site: HashMap<String, PathBuf>,
+    site_terminou: bool,
+    feitas_no_site: usize,
+    feitas_locais: usize,
+    falhas: Vec<String>,
+}
+
 pub struct Projecao {
     catalogo_raiz: PathBuf,
-    titulos: HashMap<String, String>,
-    catalogo: Catalogo,
+    fontes: Option<Fontes>,
+    lendo_o_catalogo: bool,
     grupos: Vec<Grupo>,
     grupo: usize,
+    itens: HashMap<String, Item>,
     miniaturas: HashMap<String, Option<Arc<RenderImage>>>,
     pedidas: HashSet<String>,
     escolhidas: Vec<String>,
-    /// A sessão que veio aberta da lista: as fotos dela entram escolhidas quando o catálogo chega.
+    /// A sessão aberta na lista do app: as fotos dela entram escolhidas quando ela abrir.
     sessao_inicial: Option<String>,
     nome: Entity<InputState>,
     /// O nome do vídeo quando o campo fica vazio: o da sessão que veio aberta, ou o compilado.
     nome_padrao: String,
     etapa: Etapa,
+    revelacao: Revelacao,
     reveladas: Vec<FotoDaProjecao>,
     modelo: usize,
+    /// O formato escolhido (de [`FORMATOS`]): a prévia já toca nele, e "Gerar" grava nele.
+    formato: usize,
     previa: Previa,
     programa_da_previa: Option<Aberto>,
     revisao: u64,
@@ -144,24 +218,43 @@ pub struct Projecao {
     prontos: Vec<PathBuf>,
     aviso: Option<(String, bool)>,
     recados: (Sender<Recado>, Receiver<Recado>),
+    do_site: (Sender<DoSite>, Receiver<DoSite>),
+    /// A galeria que cada pedido de abertura espera, na ordem (o recado não diz qual é).
+    abrindo: Vec<String>,
+    andamento: (Sender<Andamento>, Receiver<Andamento>),
     _colheita: Option<Task<()>>,
 }
 
 impl Projecao {
     pub fn nova(
         catalogo_raiz: PathBuf,
-        titulos: HashMap<String, String>,
+        fontes: Option<Fontes>,
         sessao: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let nome = cx.new(|cx| InputState::new(window, cx).placeholder("Sem nome, usa o de baixo"));
+        let grupos = fontes
+            .as_ref()
+            .map(|f| {
+                f.sessoes
+                    .iter()
+                    .map(|(id, titulo)| Grupo {
+                        titulo: titulo.clone(),
+                        galeria: Some(id.clone()),
+                        itens: None,
+                        falhou: None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut projecao = Self {
             catalogo_raiz,
-            titulos,
-            catalogo: Catalogo::Lendo,
-            grupos: Vec::new(),
+            fontes,
+            lendo_o_catalogo: true,
+            grupos,
             grupo: 0,
+            itens: HashMap::new(),
             miniaturas: HashMap::new(),
             pedidas: HashSet::new(),
             escolhidas: Vec::new(),
@@ -169,8 +262,10 @@ impl Projecao {
             nome,
             nome_padrao: format!("Compilado de {}", hoje()),
             etapa: Etapa::Escolha,
+            revelacao: Revelacao::default(),
             reveladas: Vec::new(),
             modelo: 0,
+            formato: 0,
             previa: Previa::Nada,
             programa_da_previa: None,
             revisao: 0,
@@ -182,8 +277,24 @@ impl Projecao {
             prontos: Vec::new(),
             aviso: None,
             recados: channel(),
+            do_site: channel(),
+            abrindo: Vec::new(),
+            andamento: channel(),
             _colheita: None,
         };
+        // A sessão aberta no app vem marcada e aberta; senão, a primeira da lista.
+        if let Some(i) = projecao.sessao_inicial.as_deref().and_then(|s| {
+            projecao
+                .grupos
+                .iter()
+                .position(|g| g.galeria.as_deref() == Some(s))
+        }) {
+            projecao.grupo = i;
+            projecao.nome_padrao = projecao.grupos[i].titulo.clone();
+        } else {
+            projecao.sessao_inicial = None;
+        }
+        projecao.abrir_o_grupo(cx);
         projecao.ler_o_catalogo();
         projecao._colheita = Some(cx.spawn_in(window, async move |tela, cx| loop {
             cx.background_executor().timer(PASSO).await;
@@ -195,6 +306,12 @@ impl Projecao {
     }
 
     // ── O trabalho de fundo ──────────────────────────────────────────────
+
+    /// A conta do site agora (ela renova sozinha no app).
+    fn conta(&self, cx: &Context<Self>) -> Option<Sessao> {
+        let raiz = self.fontes.as_ref()?.raiz.upgrade()?;
+        raiz.read(cx).sessao().cloned()
+    }
 
     fn ler_o_catalogo(&mut self) {
         let enviar = self.recados.0.clone();
@@ -212,34 +329,123 @@ impl Projecao {
         });
     }
 
-    fn pedir_miniaturas(&mut self) {
-        let Catalogo::Pronto(fotos) = &self.catalogo else {
+    /// Abre a sessão marcada no site, se ainda não abriu; e pede as miniaturas dela.
+    fn abrir_o_grupo(&mut self, cx: &mut Context<Self>) {
+        let Some(grupo) = self.grupos.get_mut(self.grupo) else {
             return;
         };
-        let Some(grupo) = self.grupos.get(self.grupo) else {
+        if grupo.itens.is_some() {
+            self.pedir_miniaturas(cx);
+            return;
+        }
+        let Some(galeria) = grupo.galeria.clone() else {
             return;
         };
-        let faltam: Vec<(String, PathBuf)> = grupo
+        if self.abrindo.contains(&galeria) {
+            return;
+        }
+        let (Some(conta), Some(fontes)) = (self.conta(cx), self.fontes.as_ref()) else {
+            if let Some(g) = self.grupos.get_mut(self.grupo) {
+                g.falhou =
+                    Some("Entre na conta do site no VintageLightbox para ver as sessões.".into());
+            }
+            return;
+        };
+        self.abrindo.push(galeria.clone());
+        fontes
+            .publicador
+            .abrir_galeria(conta, galeria, self.do_site.0.clone());
+    }
+
+    /// A sessão chegou do site: as fotos que podem entrar num vídeo (sem as apagadas e as
+    /// rejeitadas), na ordem da sessão.
+    fn chegou_a_galeria(&mut self, aberta: GaleriaAberta, cx: &mut Context<Self>) {
+        let galeria = aberta.galeria.id.clone();
+        self.abrindo.retain(|g| g != &galeria);
+        let mut fotos: Vec<_> = aberta
             .fotos
             .iter()
+            .filter(|f| !f.apagada && !f.rejeitada)
+            .collect();
+        fotos.sort_by_key(|f| f.ordem);
+        let ids: Vec<String> = fotos
+            .iter()
+            .map(|foto| {
+                let vm = crate::app::do_site_para_a_grade(foto, Some(galeria.clone()));
+                let id = vm.id.clone();
+                self.itens.insert(
+                    id.clone(),
+                    Item {
+                        nome: foto.arquivo.clone(),
+                        fonte: Fonte::Site(Box::new(vm)),
+                    },
+                );
+                id
+            })
+            .collect();
+        if self.sessao_inicial.as_deref() == Some(galeria.as_str()) {
+            self.sessao_inicial = None;
+            for id in &ids {
+                if !self.escolhidas.contains(id) {
+                    self.escolhidas.push(id.clone());
+                }
+            }
+        }
+        if let Some(g) = self
+            .grupos
+            .iter_mut()
+            .find(|g| g.galeria.as_deref() == Some(galeria.as_str()))
+        {
+            g.itens = Some(ids);
+            g.falhou = None;
+        }
+        self.pedir_miniaturas(cx);
+    }
+
+    fn pedir_miniaturas(&mut self, cx: &mut Context<Self>) {
+        let Some(ids) = self.grupos.get(self.grupo).and_then(|g| g.itens.clone()) else {
+            return;
+        };
+        let faltam: Vec<String> = ids
+            .into_iter()
             .take(FOTOS_NA_GRADE)
-            .map(|&i| &fotos[i])
-            .filter(|f| !self.pedidas.contains(&f.id))
-            .map(|f| (f.id.clone(), f.miniatura.clone()))
+            .filter(|id| !self.pedidas.contains(id))
             .collect();
         if faltam.is_empty() {
             return;
         }
-        self.pedidas.extend(faltam.iter().map(|(id, _)| id.clone()));
+        self.pedidas.extend(faltam.iter().cloned());
+        let mut locais = Vec::new();
+        for id in faltam {
+            match self.itens.get(&id).map(|i| i.fonte.clone()) {
+                Some(Fonte::Local(caminho)) => locais.push((id, caminho)),
+                Some(Fonte::Site(vm)) => {
+                    if let (Some(conta), Some(fontes), Some(no_site)) = (
+                        self.conta(cx),
+                        self.fontes.as_ref(),
+                        vm.pos_venda_foto_id.clone(),
+                    ) {
+                        fontes
+                            .publicador
+                            .miniatura(conta, no_site, self.do_site.0.clone());
+                    }
+                }
+                None => {}
+            }
+        }
+        if locais.is_empty() {
+            return;
+        }
         let enviar = self.recados.0.clone();
         // A miniatura que o app já fez (o cache de prévias do catálogo); sem ela, o arquivo.
         let cache = infrastructure::cache::preview_manager::PreviewManager::new_with_path(
             self.catalogo_raiz.join("Previews.lrdata"),
         );
         std::thread::spawn(move || {
-            for (id, caminho) in faltam {
+            for (id, caminho) in locais {
+                let catalogo_id = id.trim_start_matches(PREFIXO_LOCAL).to_string();
                 let imagem = cache
-                    .get_thumbnail(&id)
+                    .get_thumbnail(&catalogo_id)
                     .or_else(|| image::open(&caminho).ok());
                 let miniatura = imagem.map(|imagem| {
                     crate::imagem::para_gpui(imagem.thumbnail(
@@ -280,29 +486,159 @@ impl Projecao {
             return;
         }
         self.aviso = None;
+        self.revelacao = Revelacao::default();
+        let destino = catalogo::pasta_das_reveladas(&self.catalogo_raiz);
+
+        // As do computador, pelo catálogo (o "Exportar" da foto local).
+        let locais: Vec<String> = self
+            .escolhidas
+            .iter()
+            .filter(|id| matches!(self.itens.get(*id).map(|i| &i.fonte), Some(Fonte::Local(_))))
+            .map(|id| id.trim_start_matches(PREFIXO_LOCAL).to_string())
+            .collect();
+        if locais.is_empty() {
+            self.revelacao.locais = Some(Vec::new());
+        } else {
+            let enviar = self.recados.0.clone();
+            let raiz = self.catalogo_raiz.clone();
+            let origem = Origem::Fotos(locais);
+            let destino = destino.clone();
+            std::thread::spawn(move || {
+                let andamento = enviar.clone();
+                let reveladas = em_tokio(async move {
+                    let repositorio = catalogo::abrir_catalogo(&raiz).await?;
+                    catalogo::revelar(repositorio, &origem, &destino, |feitas, _total| {
+                        let _ = andamento.send(Recado::Revelando(feitas));
+                    })
+                    .await
+                });
+                let _ = enviar.send(Recado::Reveladas(reveladas));
+            });
+        }
+
+        // As do site, pelo "Exportar": a levada sai limpa, a outra sai a prévia marcada (C27).
+        let mut saidas = Vec::new();
+        for id in &self.escolhidas {
+            let Some(Item {
+                fonte: Fonte::Site(vm),
+                ..
+            }) = self.itens.get(id)
+            else {
+                continue;
+            };
+            let Some(no_site) = vm.pos_venda_foto_id.clone() else {
+                continue;
+            };
+            let arquivo = destino.join(format!("site-{no_site}.jpg"));
+            let chave = chave_do_site(vm);
+            self.revelacao.do_site.insert(id.clone(), arquivo.clone());
+            if catalogo::revelada_em_dia(&arquivo, &chave) {
+                self.revelacao.feitas_no_site += 1;
+                continue;
+            }
+            let _ = std::fs::write(arquivo.with_extension("chave"), &chave);
+            saidas.push(Saida {
+                origem: exportar::Origem::Site {
+                    foto_no_site: no_site,
+                    ajustes: persistencia::da_foto(vm),
+                    corte: persistencia::para_crop_settings(&persistencia::corte_da_foto(vm)),
+                    original_local: None,
+                    // 🧼 Limpa sempre: o vídeo é a publicação do próprio estúdio, e a prévia marcada
+                    // saía "zebrada" (dono, 18/12/2026). A marca d'água (C27) protege a foto que
+                    // vai para fora do estúdio sem ser comprada, e o vídeo não é entrega ao cliente.
+                    levada: true,
+                },
+                destino: arquivo,
+            });
+        }
+        if saidas.is_empty() {
+            self.revelacao.site_terminou = true;
+        } else if let (Some(fontes), Some(conta)) = (self.fontes.as_ref(), self.conta(cx)) {
+            let _ = std::fs::create_dir_all(&destino);
+            fontes.exportador.exportar(
+                saidas,
+                ExportOptions::default()
+                    .with_quality(92)
+                    .with_longest_edge(LADO_MAIOR),
+                Some(conta),
+                None,
+                Arc::new(AtomicBool::new(false)),
+                self.andamento.0.clone(),
+            );
+        } else {
+            self.revelacao.site_terminou = true;
+            self.revelacao
+                .falhas
+                .push("Entre na conta do site para revelar as fotos das sessões.".into());
+        }
         self.etapa = Etapa::Revelando {
             feitas: 0,
             total: self.escolhidas.len(),
         };
-        let enviar = self.recados.0.clone();
-        let raiz = self.catalogo_raiz.clone();
-        let origem = Origem::Fotos(self.escolhidas.clone());
-        let destino = catalogo::pasta_das_reveladas(&raiz);
-        std::thread::spawn(move || {
-            let andamento = enviar.clone();
-            let reveladas = em_tokio(async move {
-                let repositorio = catalogo::abrir_catalogo(&raiz).await?;
-                catalogo::revelar(repositorio, &origem, &destino, |feitas, total| {
-                    let _ = andamento.send(Recado::Revelando(feitas, total));
-                })
-                .await
-            });
-            let _ = enviar.send(Recado::Reveladas(reveladas));
-        });
+        self.talvez_terminou_a_revelacao(cx);
         cx.notify();
     }
 
-    /// Monta (ou remonta, ao trocar de modelo) a prévia no projetor.
+    /// As duas fontes terminaram? Junta as reveladas na ordem da escolha e abre o projetor.
+    fn talvez_terminou_a_revelacao(&mut self, cx: &mut Context<Self>) {
+        let feitas = self.revelacao.feitas_no_site + self.revelacao.feitas_locais;
+        if let Etapa::Revelando { total, .. } = self.etapa {
+            self.etapa = Etapa::Revelando { feitas, total };
+        } else {
+            return;
+        }
+        if !self.revelacao.site_terminou {
+            return;
+        }
+        let Some(locais) = self.revelacao.locais.as_ref() else {
+            return;
+        };
+        let locais: HashMap<String, FotoDaProjecao> = locais
+            .iter()
+            .map(|f| (format!("{PREFIXO_LOCAL}{}", f.id), f.clone()))
+            .collect();
+        let reveladas: Vec<FotoDaProjecao> = self
+            .escolhidas
+            .iter()
+            .filter_map(|id| {
+                if let Some(f) = locais.get(id) {
+                    return Some(f.clone());
+                }
+                let arquivo = self.revelacao.do_site.get(id)?;
+                arquivo.is_file().then(|| FotoDaProjecao {
+                    id: id.clone(),
+                    nome: self
+                        .itens
+                        .get(id)
+                        .map(|i| i.nome.clone())
+                        .unwrap_or_default(),
+                    revelada: arquivo.clone(),
+                })
+            })
+            .collect();
+        let faltaram = self.escolhidas.len() - reveladas.len();
+        if reveladas.is_empty() {
+            self.etapa = Etapa::Escolha;
+            let motivo = self
+                .revelacao
+                .falhas
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "Nenhuma das fotos escolhidas revelou.".into());
+            self.aviso = Some((motivo, true));
+            return;
+        }
+        if faltaram > 0 {
+            self.aviso = Some((
+                format!("{faltaram} foto(s) não revelaram e ficaram de fora do vídeo."),
+                true,
+            ));
+        }
+        self.reveladas = reveladas;
+        self.etapa = Etapa::Projetor;
+        self.montar_a_previa(cx);
+    }
+
     fn montar_a_previa(&mut self, cx: &mut Context<Self>) {
         self.programa_da_previa = None;
         self.revisao += 1;
@@ -320,6 +656,8 @@ impl Projecao {
             pasta.to_string_lossy().into_owned(),
             "--modelo".into(),
             MODELOS[self.modelo].0.into(),
+            "--formato".into(),
+            FORMATOS[self.formato].0.into(),
             "--segundos".into(),
             SEGUNDOS_POR_SLIDE.to_string(),
         ];
@@ -417,6 +755,20 @@ impl Projecao {
             mudou = true;
             self.colher(recado, cx);
         }
+        while let Ok(recado) = self.do_site.1.try_recv() {
+            mudou = true;
+            self.colher_do_site(recado, cx);
+        }
+        while let Ok(andamento) = self.andamento.1.try_recv() {
+            mudou = true;
+            match andamento {
+                Andamento::Feita { .. } => self.revelacao.feitas_no_site += 1,
+                Andamento::Falhou { erro, .. } => self.revelacao.falhas.push(erro),
+                Andamento::Terminou { .. } => self.revelacao.site_terminou = true,
+                Andamento::Comecou { .. } | Andamento::Livro { .. } => {}
+            }
+            self.talvez_terminou_a_revelacao(cx);
+        }
         if matches!(self.etapa, Etapa::Projetor) && self.tocando {
             if let Previa::Pronta { duracao_ms, .. } = self.previa {
                 if duracao_ms > 0 {
@@ -431,50 +783,93 @@ impl Projecao {
         }
     }
 
+    fn colher_do_site(&mut self, recado: DoSite, cx: &mut Context<Self>) {
+        match recado {
+            DoSite::Aberta(aberta) => self.chegou_a_galeria(*aberta, cx),
+            DoSite::Miniatura { foto_id, bytes } => {
+                let miniatura = image::load_from_memory(&bytes).ok().map(|imagem| {
+                    crate::imagem::para_gpui(imagem.thumbnail(
+                        (LADO_DA_MINIATURA * 2.) as u32,
+                        (LADO_DA_MINIATURA * 2.) as u32,
+                    ))
+                });
+                self.miniaturas.insert(
+                    format!("{}{foto_id}", persistencia::PREFIXO_DO_SITE),
+                    miniatura,
+                );
+            }
+            DoSite::Falhou(motivo) => {
+                // O recado não diz qual pedido falhou: uma miniatura que falha some sem aviso;
+                // a sessão que estava abrindo diz o motivo.
+                if let Some(galeria) = self.abrindo.first().cloned() {
+                    if let Some(g) = self.grupos.iter_mut().find(|g| {
+                        g.galeria.as_deref() == Some(galeria.as_str()) && g.itens.is_none()
+                    }) {
+                        self.abrindo.retain(|a| a != &galeria);
+                        g.falhou = Some(format!("A sessão não abriu: {motivo}"));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn colher(&mut self, recado: Recado, cx: &mut Context<Self>) {
         match recado {
             Recado::Catalogo(Ok(fotos)) => {
-                self.grupos = agrupar(&fotos, &self.titulos);
-                if let Some(sessao) = self.sessao_inicial.take() {
-                    if let Some(i) = self
-                        .grupos
-                        .iter()
-                        .position(|g| g.sessao.as_deref() == Some(sessao.as_str()))
-                    {
-                        self.grupo = i;
-                        self.escolhidas = self.grupos[i]
-                            .fotos
-                            .iter()
-                            .rev() // da importação mais velha para a mais nova
-                            .map(|&f| fotos[f].id.clone())
-                            .collect();
-                        self.nome_padrao = self.grupos[i].titulo.clone();
+                self.lendo_o_catalogo = false;
+                // As do computador que não estão numa sessão da lista vão para o fim, num grupo
+                // só: as das sessões aparecem pelo site.
+                let do_site: HashSet<&str> = self
+                    .grupos
+                    .iter()
+                    .filter_map(|g| g.galeria.as_deref())
+                    .collect();
+                let ids: Vec<String> = fotos
+                    .iter()
+                    .filter(|f| !f.sessao.as_deref().is_some_and(|s| do_site.contains(s)))
+                    .map(|f| {
+                        let id = format!("{PREFIXO_LOCAL}{}", f.id);
+                        self.itens.insert(
+                            id.clone(),
+                            Item {
+                                nome: f.nome.clone(),
+                                fonte: Fonte::Local(f.miniatura.clone()),
+                            },
+                        );
+                        id
+                    })
+                    .collect();
+                if !ids.is_empty() {
+                    self.grupos.push(Grupo {
+                        titulo: "Fotos deste computador".into(),
+                        galeria: None,
+                        itens: Some(ids),
+                        falhou: None,
+                    });
+                    if self.grupos.len() == 1 {
+                        self.grupo = 0;
                     }
+                    self.pedir_miniaturas(cx);
                 }
-                self.catalogo = Catalogo::Pronto(fotos);
-                self.pedir_miniaturas();
             }
-            Recado::Catalogo(Err(motivo)) => self.catalogo = Catalogo::Falhou(motivo),
+            Recado::Catalogo(Err(_)) => self.lendo_o_catalogo = false,
             Recado::Miniatura(id, miniatura) => {
                 self.miniaturas.insert(id, miniatura);
             }
-            Recado::Revelando(feitas, total) => {
-                if let Etapa::Revelando { .. } = self.etapa {
-                    self.etapa = Etapa::Revelando { feitas, total };
-                }
+            Recado::Revelando(feitas) => {
+                self.revelacao.feitas_locais = feitas;
+                self.talvez_terminou_a_revelacao(cx);
             }
-            Recado::Reveladas(Ok(reveladas)) if !reveladas.is_empty() => {
-                self.reveladas = reveladas;
-                self.etapa = Etapa::Projetor;
-                self.montar_a_previa(cx);
-            }
-            Recado::Reveladas(Ok(_)) => {
-                self.etapa = Etapa::Escolha;
-                self.aviso = Some(("Nenhuma das fotos escolhidas revelou.".into(), true));
+            Recado::Reveladas(Ok(reveladas)) => {
+                self.revelacao.feitas_locais = reveladas.len();
+                self.revelacao.locais = Some(reveladas);
+                self.talvez_terminou_a_revelacao(cx);
             }
             Recado::Reveladas(Err(motivo)) => {
-                self.etapa = Etapa::Escolha;
-                self.aviso = Some((motivo, true));
+                self.revelacao.falhas.push(motivo);
+                self.revelacao.locais = Some(Vec::new());
+                self.talvez_terminou_a_revelacao(cx);
             }
             Recado::DaPrevia(revisao, _, _) if revisao != self.revisao => {}
             Recado::DaPrevia(_, evento, quadro) => match evento {
@@ -522,7 +917,10 @@ impl Projecao {
                 } else {
                     arquivo
                 };
-                self.aviso = Some((format!("Vídeo {} pronto.", FORMATOS[g.formato].1), false));
+                self.aviso = Some((
+                    format!("Vídeo {} pronto para publicar.", FORMATOS[g.formato].1),
+                    false,
+                ));
                 self.prontos.retain(|p| p != &arquivo);
                 self.prontos.push(arquivo);
             }
@@ -596,18 +994,15 @@ impl Projecao {
 
     fn escolher_grupo(&mut self, i: usize, cx: &mut Context<Self>) {
         self.grupo = i;
-        self.pedir_miniaturas();
+        self.abrir_o_grupo(cx);
         cx.notify();
     }
 
     fn todas_do_grupo(&mut self, cx: &mut Context<Self>) {
-        let Catalogo::Pronto(fotos) = &self.catalogo else {
-            return;
-        };
-        if let Some(grupo) = self.grupos.get(self.grupo) {
-            for &i in grupo.fotos.iter().rev() {
-                if !self.escolhidas.contains(&fotos[i].id) {
-                    self.escolhidas.push(fotos[i].id.clone());
+        if let Some(ids) = self.grupos.get(self.grupo).and_then(|g| g.itens.clone()) {
+            for id in ids {
+                if !self.escolhidas.contains(&id) {
+                    self.escolhidas.push(id);
                 }
             }
         }
@@ -641,29 +1036,16 @@ impl Projecao {
 
     fn render_escolha(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let tema = cx.theme().clone();
-        let fotos: &[FotoDoCatalogo] = match &self.catalogo {
-            Catalogo::Pronto(fotos) => fotos,
-            Catalogo::Lendo => {
-                return centro("Lendo as fotos deste computador…", tema.muted_foreground)
-                    .into_any_element()
-            }
-            Catalogo::Falhou(motivo) => {
-                return centro(
-                    &format!("Não deu para ler as fotos: {motivo}"),
-                    tema.muted_foreground,
-                )
-                .into_any_element()
-            }
-        };
         if self.grupos.is_empty() {
-            return centro(
-                "Ainda não há fotos neste computador. Importe as fotos de uma sessão para montar a projeção.",
-                tema.muted_foreground,
-            )
-            .into_any_element();
+            let texto = if self.lendo_o_catalogo {
+                "Lendo as sessões…"
+            } else if self.fontes.is_none() {
+                "Ainda não há fotos neste computador. Importe as fotos de uma sessão para montar a projeção."
+            } else {
+                "Não há sessões na lista. Abra as Sessões no VintageLightbox e tente de novo."
+            };
+            return centro(texto, tema.muted_foreground).into_any_element();
         }
-        let por_id: HashMap<&str, &FotoDoCatalogo> =
-            fotos.iter().map(|f| (f.id.as_str(), f)).collect();
 
         // Sessões
         let sessoes = v_flex()
@@ -674,59 +1056,72 @@ impl Projecao {
             .overflow_y_scroll()
             .gap(px(4.))
             .children(self.grupos.iter().enumerate().map(|(i, g)| {
+                let id_do_botao = SharedString::from(format!("projecao-sessao-{i}"));
                 let escolhidas_aqui = g
-                    .fotos
-                    .iter()
-                    .filter(|&&f| self.escolhidas.contains(&fotos[f].id))
-                    .count();
-                let mut botao =
-                    estilo::botao_fantasma(SharedString::from(format!("projecao-sessao-{i}")), cx)
-                        .w_full()
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .justify_between()
-                                .gap(px(8.))
-                                .child(div().truncate().child(g.titulo.clone()))
-                                .child(div().text_xs().text_color(tema.muted_foreground).child(
-                                    if escolhidas_aqui > 0 {
-                                        format!("{escolhidas_aqui}/{}", g.fotos.len())
-                                    } else {
-                                        g.fotos.len().to_string()
-                                    },
-                                )),
-                        )
-                        .on_click(cx.listener(move |tela, _, _, cx| tela.escolher_grupo(i, cx)));
-                if i == self.grupo {
-                    botao = estilo::botao_secundario(
-                        SharedString::from(format!("projecao-sessao-{i}")),
-                        cx,
-                    )
+                    .itens
+                    .as_ref()
+                    .map(|ids| ids.iter().filter(|id| self.escolhidas.contains(id)).count())
+                    .unwrap_or(0);
+                let contagem = match &g.itens {
+                    Some(ids) if escolhidas_aqui > 0 => format!("{escolhidas_aqui}/{}", ids.len()),
+                    Some(ids) => ids.len().to_string(),
+                    None => String::new(),
+                };
+                let botao = if i == self.grupo {
+                    estilo::botao_secundario(id_do_botao, cx)
+                } else {
+                    estilo::botao_fantasma(id_do_botao, cx)
+                };
+                botao
                     .w_full()
                     .child(
                         h_flex()
                             .w_full()
                             .justify_between()
+                            .gap(px(8.))
                             .child(div().truncate().child(g.titulo.clone()))
-                            .child(div().text_xs().child(g.fotos.len().to_string())),
-                    );
-                }
-                botao
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(tema.muted_foreground)
+                                    .child(contagem),
+                            ),
+                    )
+                    .on_click(cx.listener(move |tela, _, _, cx| tela.escolher_grupo(i, cx)))
             }));
 
         // Fotos da sessão marcada
         let grupo = &self.grupos[self.grupo];
+        let ids: Vec<String> = grupo.itens.clone().unwrap_or_default();
+        let estado_do_grupo = match (&grupo.itens, &grupo.falhou) {
+            (_, Some(motivo)) => Some(motivo.clone()),
+            (None, None) => Some("Abrindo a sessão no site…".to_string()),
+            (Some(ids), None) if ids.is_empty() => {
+                Some("Esta sessão não tem fotos que possam entrar num vídeo.".to_string())
+            }
+            _ => None,
+        };
         let grade = div()
             .id("projecao-grade")
             .flex_1()
             .h_full()
             .overflow_y_scroll()
+            .children(estado_do_grupo.map(|texto| {
+                div()
+                    .text_sm()
+                    .text_color(tema.muted_foreground)
+                    .child(texto)
+            }))
             .child(div().flex().flex_wrap().gap(px(8.)).children(
-                grupo.fotos.iter().take(FOTOS_NA_GRADE).map(|&i| {
-                    let foto = &fotos[i];
-                    let id = foto.id.clone();
-                    let marcada = self.escolhidas.contains(&foto.id);
-                    let miniatura = self.miniaturas.get(&foto.id).cloned().flatten();
+                ids.iter().take(FOTOS_NA_GRADE).map(|id| {
+                    let nome = self
+                        .itens
+                        .get(id)
+                        .map(|i| i.nome.clone())
+                        .unwrap_or_default();
+                    let id = id.clone();
+                    let marcada = self.escolhidas.contains(&id);
+                    let miniatura = self.miniaturas.get(&id).cloned().flatten();
                     let alternar = id.clone();
                     v_flex()
                         .id(SharedString::from(format!("projecao-foto-{id}")))
@@ -753,7 +1148,7 @@ impl Projecao {
                         .child(
                             Checkbox::new(SharedString::from(format!("projecao-marca-{id}")))
                                 .checked(marcada)
-                                .label(foto.nome.clone())
+                                .label(nome)
                                 .on_click(cx.listener(move |tela, _, _, cx| {
                                     // O cartão em volta também alterna: o clique para aqui.
                                     cx.stop_propagation();
@@ -771,9 +1166,10 @@ impl Projecao {
             .overflow_y_scroll()
             .gap(px(2.))
             .children(self.escolhidas.iter().enumerate().map(|(i, id)| {
-                let nome = por_id
-                    .get(id.as_str())
-                    .map(|f| f.nome.clone())
+                let nome = self
+                    .itens
+                    .get(id)
+                    .map(|i| i.nome.clone())
                     .unwrap_or_default();
                 let tirar = id.clone();
                 h_flex()
@@ -864,7 +1260,7 @@ impl Projecao {
                 h_flex()
                     .justify_between()
                     .child(self.cabecalho(
-                        "Escolha as fotos de uma ou várias sessões, na ordem em que vão aparecer.",
+                        "Escolha fotos do acervo das sessões, na ordem em que vão aparecer no vídeo.",
                         cx,
                     ))
                     .child(
@@ -888,23 +1284,27 @@ impl Projecao {
             .into_any_element()
     }
 
+    /// Um título de seção da coluna, em versalete pequeno, como as barras do app.
+    fn secao(texto: &'static str, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(cx.theme().muted_foreground)
+            .child(texto.to_uppercase())
+    }
+
     fn render_projetor(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let tema = cx.theme().clone();
         let gerando = self.geracao.is_some();
 
+        // ── À esquerda: o modelo e o formato ──
         let modelos = v_flex()
-            .w(px(260.))
-            .flex_none()
-            .gap(px(8.))
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Modelo do projetor"),
-            )
+            .gap(px(6.))
+            .child(Self::secao("Modelo", cx))
             .children(MODELOS.iter().enumerate().map(|(i, (_, nome, descricao))| {
                 let aceso = i == self.modelo;
                 estilo::opcao_do_dialogo(SharedString::from(format!("projecao-modelo-{i}")), cx)
-                    .when(aceso, |o| o.border_color(tema.primary).border_2())
+                    .when(aceso, |o| o.border_color(tema.primary).bg(tema.accent))
                     .child(div().font_weight(FontWeight::MEDIUM).child(*nome))
                     .child(
                         div()
@@ -919,41 +1319,126 @@ impl Projecao {
                         }
                     }))
             }));
+        let formatos = v_flex()
+            .gap(px(6.))
+            .child(Self::secao("Formato", cx))
+            .children(
+                FORMATOS
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (_, proporcao, onde, (l, a)))| {
+                        let aceso = i == self.formato;
+                        // A proporção desenhada: 26 px no lado maior.
+                        let escala = 26. / (*l.max(a) as f32);
+                        let desenho = div()
+                            .w(px(30.))
+                            .h(px(30.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .w(px(*l as f32 * escala))
+                                    .h(px(*a as f32 * escala))
+                                    .rounded(px(3.))
+                                    .border_2()
+                                    .border_color(if aceso {
+                                        tema.primary
+                                    } else {
+                                        tema.muted_foreground
+                                    }),
+                            );
+                        estilo::opcao_do_dialogo(
+                            SharedString::from(format!("projecao-formato-{i}")),
+                            cx,
+                        )
+                        .when(aceso, |o| o.border_color(tema.primary).bg(tema.accent))
+                        .child(
+                            h_flex().w_full().gap(px(10.)).child(desenho).child(
+                                v_flex()
+                                    .min_w_0()
+                                    .child(
+                                        h_flex()
+                                            .gap(px(6.))
+                                            .child(
+                                                div()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .child(*proporcao),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(tema.muted_foreground)
+                                                    .child(format!("{l} × {a}")),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(tema.muted_foreground)
+                                            .truncate()
+                                            .child(*onde),
+                                    ),
+                            ),
+                        )
+                        .on_click(cx.listener(move |tela, _, _, cx| {
+                            if tela.formato != i && tela.geracao.is_none() {
+                                tela.formato = i;
+                                tela.montar_a_previa(cx);
+                            }
+                        }))
+                    }),
+            );
+        let esquerda = v_flex()
+            .id("projecao-escolhas")
+            .w(px(290.))
+            .flex_none()
+            .h_full()
+            .overflow_y_scroll()
+            .gap(px(20.))
+            .child(modelos)
+            .child(formatos);
 
+        // ── No meio: o palco, na proporção do formato ──
         let palco: gpui_kit::AnyElement = match &self.previa {
             Previa::Pronta { .. } => match self.quadro_da_vez() {
                 Some(quadro) => img(quadro)
-                    .max_w_full()
-                    .max_h_full()
+                    .size_full()
                     .object_fit(ObjectFit::Contain)
                     .into_any_element(),
-                None => div()
-                    .text_color(gpui_kit::white())
-                    .child("Desenhando a prévia…")
-                    .into_any_element(),
+                None => centro("Desenhando a prévia…", tema.muted_foreground).into_any_element(),
             },
-            Previa::Montando | Previa::Nada => div()
-                .text_color(gpui_kit::white())
-                .child("Montando o projetor…")
-                .into_any_element(),
-            Previa::Falhou(motivo) => div()
-                .text_color(gpui_kit::white())
-                .child(format!("A prévia não abriu: {motivo}"))
-                .into_any_element(),
+            Previa::Montando | Previa::Nada => {
+                centro("Montando o projetor…", tema.muted_foreground).into_any_element()
+            }
+            Previa::Falhou(motivo) => centro(
+                &format!("A prévia não abriu: {motivo}"),
+                tema.muted_foreground,
+            )
+            .into_any_element(),
         };
         let (duracao_ms, slides) = match self.previa {
             Previa::Pronta { duracao_ms, slides } => (duracao_ms, slides),
             _ => (0, self.reveladas.len()),
         };
-        let centro = v_flex()
+        let fracao_da_previa = if duracao_ms == 0 {
+            0.0
+        } else {
+            self.momento_ms as f32 * 100.0 / duracao_ms as f32
+        };
+        let meio = v_flex()
             .flex_1()
             .min_w_0()
-            .gap(px(8.))
+            .h_full()
+            .gap(px(10.))
             .child(
                 div()
+                    .flex_1()
+                    .min_h_0()
                     .w_full()
-                    .h(px(420.))
-                    .rounded(crate::tema::canto(8.))
+                    .p(px(16.))
+                    .rounded(crate::tema::canto(10.))
                     .bg(gpui_kit::black())
                     .overflow_hidden()
                     .flex()
@@ -963,71 +1448,92 @@ impl Projecao {
             )
             .child(
                 h_flex()
-                    .gap(px(8.))
+                    .gap(px(12.))
                     .child(
-                        estilo::botao_contorno_pequeno("projecao-tocar", cx)
-                            .child(if self.tocando { "Pausar" } else { "Tocar" })
-                            .on_click(cx.listener(|tela, _, _, cx| {
-                                tela.tocando = !tela.tocando;
-                                cx.notify();
-                            })),
+                        estilo::botao_icone_pequeno(
+                            "projecao-tocar",
+                            if self.tocando {
+                                Icone::Square
+                            } else {
+                                Icone::Play
+                            },
+                        )
+                        .tooltip(if self.tocando { "Pausar" } else { "Tocar" })
+                        .on_click(cx.listener(|tela, _, _, cx| {
+                            tela.tocando = !tela.tocando;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        div().flex_1().child(
+                            Progress::new("projecao-tempo")
+                                .value(fracao_da_previa)
+                                .h(px(4.)),
+                        ),
                     )
                     .child(
                         div()
                             .text_sm()
                             .text_color(tema.muted_foreground)
                             .child(format!(
-                                "{} / {} · {slides} slides · prévia rápida 640 px",
+                                "{} / {}",
                                 relogio(self.momento_ms),
                                 relogio(duracao_ms)
                             )),
                     ),
             );
 
-        let formatos = v_flex()
-            .gap(px(8.))
+        // ── À direita: publicar ──
+        let (proporcao, onde, (largura, altura)) = {
+            let f = FORMATOS[self.formato];
+            (f.1, f.2, f.3)
+        };
+        let resumo = v_flex()
+            .gap(px(4.))
+            .p(px(14.))
+            .rounded(crate::tema::canto(8.))
+            .border_1()
+            .border_color(tema.border)
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Gerar o vídeo"),
+                    .child(MODELOS[self.modelo].1),
             )
             .child(
-                h_flex()
-                    .gap(px(8.))
-                    .children(FORMATOS.iter().enumerate().map(|(i, (_, nome))| {
-                        estilo::desligado(
-                            estilo::botao_primario(
-                                SharedString::from(format!("projecao-gerar-{i}")),
-                                cx,
-                            )
-                            .child(*nome)
-                            .on_click(cx.listener(move |tela, _, _, cx| tela.gerar(i, cx))),
-                            gerando || !matches!(self.previa, Previa::Pronta { .. }),
-                        )
-                    })),
+                div()
+                    .text_sm()
+                    .text_color(tema.muted_foreground)
+                    .child(format!("{proporcao} · {largura} × {altura} · {onde}")),
             )
-            .children(self.geracao.as_ref().map(|g| {
-                v_flex()
-                    .gap(px(6.))
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .child(div().text_sm().child(format!(
-                                "Gerando {} · {}",
-                                FORMATOS[g.formato].1, g.mensagem
-                            )))
-                            .child(
-                                estilo::botao_contorno_pequeno("projecao-cancelar", cx)
-                                    .child("Cancelar")
-                                    .on_click(cx.listener(|tela, _, _, cx| tela.cancelar(cx))),
-                            ),
-                    )
-                    .child(
-                        Progress::new("projecao-andamento")
-                            .value((g.fracao.unwrap_or(0.0) * 100.0).clamp(0.0, 100.0) as f32)
-                            .h(px(6.)),
-                    )
-            }))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(tema.muted_foreground)
+                    .child(format!("{slides} fotos · {}", relogio(duracao_ms))),
+            );
+        let andamento = self.geracao.as_ref().map(|g| {
+            v_flex()
+                .gap(px(8.))
+                .child(div().text_sm().child(format!(
+                    "Gerando o {} · {}",
+                    FORMATOS[g.formato].1, g.mensagem
+                )))
+                .child(
+                    Progress::new("projecao-andamento")
+                        .value((g.fracao.unwrap_or(0.0) * 100.0).clamp(0.0, 100.0) as f32)
+                        .h(px(6.)),
+                )
+                .child(
+                    estilo::botao_contorno_pequeno("projecao-cancelar", cx)
+                        .child("Cancelar")
+                        .on_click(cx.listener(|tela, _, _, cx| tela.cancelar(cx))),
+                )
+        });
+        let prontos = v_flex()
+            .gap(px(6.))
+            .when(!self.prontos.is_empty(), |v| {
+                v.child(Self::secao("Prontos", cx))
+            })
             .children(self.prontos.iter().enumerate().map(|(i, arquivo)| {
                 let nome = arquivo
                     .file_name()
@@ -1041,20 +1547,40 @@ impl Projecao {
                             .size(px(16.))
                             .text_color(tema.success),
                     )
-                    .child(div().flex_1().truncate().text_sm().child(nome))
+                    .child(div().flex_1().min_w_0().truncate().text_sm().child(nome))
                     .child(
-                        estilo::botao_contorno_pequeno(
+                        estilo::botao_icone_pequeno(
                             SharedString::from(format!("projecao-mostrar-{i}")),
-                            cx,
+                            Icone::FolderOpen,
                         )
-                        .child("Mostrar na pasta")
+                        .tooltip("Mostrar na pasta")
                         .on_click(move |_, _, cx| cx.reveal_path(&mostrar)),
                     )
             }));
+        let direita = v_flex()
+            .w(px(300.))
+            .flex_none()
+            .h_full()
+            .gap(px(14.))
+            .child(Self::secao("Publicar", cx))
+            .child(resumo)
+            .child(estilo::desligado(
+                estilo::botao_primario("projecao-gerar", cx)
+                    .w_full()
+                    .icon(Icon::new(Icone::Download))
+                    .child(format!("Gerar vídeo {proporcao}"))
+                    .on_click(cx.listener(|tela, _, _, cx| {
+                        let formato = tela.formato;
+                        tela.gerar(formato, cx)
+                    })),
+                gerando || !matches!(self.previa, Previa::Pronta { .. }),
+            ))
+            .children(andamento)
+            .child(prontos);
 
         v_flex()
             .size_full()
-            .gap(px(12.))
+            .gap(px(16.))
             .child(
                 h_flex()
                     .justify_between()
@@ -1081,12 +1607,14 @@ impl Projecao {
             )
             .child(
                 h_flex()
+                    .flex_1()
+                    .min_h_0()
                     .items_start()
-                    .gap(px(16.))
-                    .child(modelos)
-                    .child(centro),
+                    .gap(px(20.))
+                    .child(esquerda)
+                    .child(meio)
+                    .child(direita),
             )
-            .child(formatos)
             // No pé: o aviso que chega não empurra a tela (dono, 10/10/2026).
             .children(self.aviso(cx))
             .into_any_element()
@@ -1128,35 +1656,6 @@ impl Render for Projecao {
 }
 
 // ── Contas soltas ───────────────────────────────────────────────────────
-
-/// As sessões do catálogo, com as fotos de cada uma (a mais nova primeiro, como a lista do
-/// catálogo vem). A sessão mais recente fica em cima; fotos sem sessão, por último.
-fn agrupar(fotos: &[FotoDoCatalogo], titulos: &HashMap<String, String>) -> Vec<Grupo> {
-    let mut grupos: Vec<Grupo> = Vec::new();
-    let mut posicao: HashMap<Option<String>, usize> = HashMap::new();
-    for (i, foto) in fotos.iter().enumerate() {
-        let chave = foto.sessao.clone();
-        let g = *posicao.entry(chave.clone()).or_insert_with(|| {
-            let titulo = match &chave {
-                Some(id) => titulos
-                    .get(id)
-                    .cloned()
-                    .unwrap_or_else(|| format!("Sessão {}", &id[..id.len().min(8)])),
-                None => "Fotos sem sessão".to_string(),
-            };
-            grupos.push(Grupo {
-                sessao: chave.clone(),
-                titulo,
-                fotos: Vec::new(),
-            });
-            grupos.len() - 1
-        });
-        grupos[g].fotos.push(i);
-    }
-    // As sem sessão vão para o fim.
-    grupos.sort_by_key(|g| g.sessao.is_none());
-    grupos
-}
 
 fn nome_do_video(titulo: &str, modelo: usize, formato: usize) -> String {
     let titulo: String = titulo
@@ -1239,47 +1738,48 @@ fn em_tokio<T>(futuro: impl std::future::Future<Output = Result<T, String>>) -> 
         .block_on(futuro)
 }
 
+/// O prefixo do id de uma foto do catálogo deste computador na escolha (as do site usam o
+/// `site:` da grade).
+const PREFIXO_LOCAL: &str = "local:";
+
+/// A chave da revelação de uma foto do site: a revelação inteira (e o versão do recorte: a
+/// marcada de antes de 18/12 não serve mais). Mudou a chave, a foto sai de novo.
+fn chave_do_site(foto: &PhotoViewModel) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    format!("{:?}", persistencia::da_foto(foto)).hash(&mut hasher);
+    format!("{:?}", persistencia::corte_da_foto(foto)).hash(&mut hasher);
+    LADO_MAIOR.hash(&mut hasher);
+    format!("site-limpa-{:016x}", hasher.finish())
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
 
-    fn foto(id: &str, sessao: Option<&str>) -> FotoDoCatalogo {
-        FotoDoCatalogo {
-            id: id.into(),
-            nome: format!("{id}.jpg"),
-            sessao: sessao.map(str::to_owned),
-            importada: chrono::Utc::now(),
-            miniatura: PathBuf::from(format!("/m/{id}.jpg")),
-        }
-    }
-
     #[test]
-    fn as_fotos_se_agrupam_por_sessao_com_o_titulo_do_site() {
-        let fotos = [
-            foto("a", Some("s1")),
-            foto("b", None),
-            foto("c", Some("s2")),
-            foto("d", Some("s1")),
-        ];
-        let titulos = HashMap::from([("s1".to_string(), "Ensaio da Ana".to_string())]);
-        let grupos = agrupar(&fotos, &titulos);
-        let resumo: Vec<(&str, Vec<usize>)> = grupos
-            .iter()
-            .map(|g| (g.titulo.as_str(), g.fotos.clone()))
-            .collect();
+    fn a_foto_do_site_sai_limpa_levada_ou_nao() {
+        let mut foto = PhotoViewModel {
+            id: "site:f1".into(),
+            pos_venda_foto_id: Some("f1".into()),
+            ..Default::default()
+        };
+        let chave = chave_do_site(&foto);
+        assert!(
+            chave.starts_with("site-limpa-"),
+            "a marcada de antes não é reaproveitada"
+        );
+        foto.comprada = true;
         assert_eq!(
-            resumo,
-            [
-                ("Ensaio da Ana", vec![0, 3]),
-                ("Sessão s2", vec![2]),
-                ("Fotos sem sessão", vec![1]),
-            ]
+            chave,
+            chave_do_site(&foto),
+            "levada ou não, a mesma foto limpa"
         );
     }
 
     #[test]
     fn o_video_e_gravado_com_gerando_ate_terminar() {
-        let final_ = PathBuf::from("/p").join(nome_do_video("Ensaio: Souza/2026", 2, 1));
+        let final_ = PathBuf::from("/p").join(nome_do_video("Ensaio: Souza/2026", 2, 0));
         assert_eq!(
             final_,
             PathBuf::from("/p/Ensaio- Souza-2026 — projeção prata 9x16.mp4")

@@ -105,37 +105,38 @@ impl Modelo {
     }
 }
 
-/// As versões do vídeo (P3): para a TV, para o celular e para publicar.
+/// As versões do vídeo: todos os formatos que o TikTok, o Instagram e o YouTube publicam, em
+/// 1080 (dono, 18/12/2026: *"temos que ter todos os formatos de vídeos do TikTok, Instagram e
+/// Youtube"*).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Formato {
-    /// 16:9, 1280 × 720.
+    /// 16:9, 1920 × 1080: YouTube e TV.
     Tv,
-    /// 9:16, 720 × 1280.
+    /// 9:16, 1080 × 1920: TikTok, Reels, Stories e Shorts.
     Celular,
-    /// 1:1, 1080 × 1080.
+    /// 4:5, 1080 × 1350: o feed do Instagram e do Facebook.
+    Retrato,
+    /// 1:1, 1080 × 1080: o quadrado do feed.
     Quadrado,
 }
 
 impl Formato {
-    /// Todos, na ordem do diálogo.
-    pub const TODOS: [Formato; 3] = [Self::Tv, Self::Celular, Self::Quadrado];
+    /// Todos, na ordem da tela: o vertical primeiro.
+    pub const TODOS: [Formato; 4] = [Self::Celular, Self::Retrato, Self::Quadrado, Self::Tv];
 
     /// O nome na tela.
     pub fn nome(self) -> &'static str {
         match self {
-            Self::Tv => "16:9 · TV",
-            Self::Celular => "9:16 · Reels e Stories",
-            Self::Quadrado => "1:1 · feed do Instagram",
+            Self::Tv => "16:9 · YouTube e TV",
+            Self::Celular => "9:16 · TikTok, Reels, Stories e Shorts",
+            Self::Retrato => "4:5 · feed do Instagram",
+            Self::Quadrado => "1:1 · quadrado do feed",
         }
     }
 
     /// O pedaço do nome do arquivo.
     pub fn no_arquivo(self) -> &'static str {
-        match self {
-            Self::Tv => "16x9",
-            Self::Celular => "9x16",
-            Self::Quadrado => "1x1",
-        }
+        self.chave()
     }
 
     /// A palavra da linha de comando (`--formato`).
@@ -143,6 +144,7 @@ impl Formato {
         match self {
             Self::Tv => "16x9",
             Self::Celular => "9x16",
+            Self::Retrato => "4x5",
             Self::Quadrado => "1x1",
         }
     }
@@ -156,6 +158,7 @@ impl Formato {
         match self {
             Self::Tv => Format::Wide,
             Self::Celular => Format::Tall,
+            Self::Retrato => Format::Portrait,
             Self::Quadrado => Format::Square,
         }
     }
@@ -219,19 +222,20 @@ pub struct PreviaAberta {
     pub slides: usize,
 }
 
-/// Monta a prévia do `modelo` em 16:9, numa sessão nova confinada a `pasta`, com as fotos na
-/// ordem dada. Os quadros saem de `sessao.frame_png`.
+/// Monta a prévia do `modelo` no `formato` do vídeo, numa sessão nova confinada a `pasta`, com
+/// as fotos na ordem dada. Os quadros saem de `sessao.frame_png`.
 pub fn abrir_previa(
     pasta: &Path,
     fotos: &[PathBuf],
     modelo: Modelo,
+    formato: Formato,
     segundos: f64,
 ) -> Result<PreviaAberta, String> {
     std::fs::create_dir_all(pasta).map_err(|e| format!("{}: {e}", pasta.display()))?;
     let carrossel = montar_carrossel(pasta, fotos)?;
     let mut sessao = Session::start(&Engine::Embedded, pasta, false)
         .map_err(|e| format!("o motor não abriu: {e}"))?;
-    let opcoes = modelo.opcoes(&carrossel, Formato::Tv, segundos);
+    let opcoes = modelo.opcoes(&carrossel, formato, segundos);
     let galeria = projector::plan(&opcoes, pasta)?;
     projector::build(&mut sessao, &galeria, &opcoes).map_err(|e| e.to_string())?;
     let comp = projector::output_comp(&mut sessao).map_err(|e| e.to_string())?;
@@ -483,7 +487,14 @@ mod testes {
         let pasta = tempfile::tempdir().unwrap();
         let fotos = fotos_de_teste(pasta.path(), 3);
         let previa = pasta.path().join(".previa");
-        let mut aberta = abrir_previa(&previa, &fotos, Modelo::DesbotadoAnos60, 3.0).unwrap();
+        let mut aberta = abrir_previa(
+            &previa,
+            &fotos,
+            Modelo::DesbotadoAnos60,
+            Formato::Retrato,
+            3.0,
+        )
+        .unwrap();
         assert_eq!(aberta.slides, 3);
         assert!((aberta.segundos - 3.0 * (3.0 + projector::DARK)).abs() < 0.01);
         let png = aberta.sessao.frame_png(1.5, 640).unwrap();
