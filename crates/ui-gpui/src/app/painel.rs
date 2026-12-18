@@ -726,6 +726,7 @@ impl Aplicativo {
                                     publicador: sessoes.publicador(),
                                     exportador: app.exportacao.read(cx).exportador(),
                                     sessoes: sessoes.sessoes_da_lista(),
+                                    presets: app.revelacao.read(cx).lista_de_presets(),
                                 };
                                 let aberta = app
                                     .sessao_aberta

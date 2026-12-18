@@ -28,6 +28,7 @@ use std::time::Duration;
 
 use adapters::view_models::PhotoViewModel;
 use biblioteca_core::sessoes::{self as lista, Criterio, FaixaDeDatas, SessaoFotografica};
+use domain::entities::Preset;
 use domain::services::pos_venda::{GaleriaAberta, Sessao};
 use domain::value_objects::ExportOptions;
 use gpui_kit::component::checkbox::Checkbox;
@@ -176,6 +177,8 @@ pub struct Fontes {
     pub exportador: Arc<dyn Exportador>,
     /// As sessões da lista do app, na ordem dela (com e-mail, WhatsApp e data, para a busca).
     pub sessoes: Vec<SessaoFotografica>,
+    /// As predefinições da Revelação (sistema e operador): cada foto do vídeo pode trocar a sua.
+    pub presets: Vec<Preset>,
 }
 
 /// O que volta dos trabalhos de fundo.
@@ -277,6 +280,10 @@ pub struct Projecao {
     /// 🔍 A foto aberta no zoom (dono, 18/12/2026: *"preciso de um zoom"*): a revelada grande,
     /// com as setas para a vizinha e o "pôr no vídeo" ali mesmo.
     zoom: Option<String>,
+    /// 🎨 A revelação trocada de cada foto do vídeo: o índice em `Fontes::presets` (dono,
+    /// 18/12/2026: *"os funcionários podem querer usar outros efeitos de revelação"*). Sem
+    /// entrada, a foto vai com a revelação da sessão.
+    revelacoes: HashMap<String, usize>,
     grandes: HashMap<String, Option<Arc<RenderImage>>>,
     /// A revelação que o zoom pediu ao "Exportar": o destino de cada foto pelo id dela.
     zoom_destinos: HashMap<PathBuf, String>,
@@ -359,6 +366,7 @@ impl Projecao {
             periodo_aberto: None,
             _busca_ativa: busca_ativa,
             zoom: None,
+            revelacoes: HashMap::new(),
             grandes: HashMap::new(),
             zoom_destinos: HashMap::new(),
             zoom_andamento: channel(),
@@ -621,15 +629,19 @@ impl Projecao {
 
         // As do site, pelo "Exportar": a levada sai limpa, a outra sai a prévia marcada (C27).
         let mut saidas = Vec::new();
-        for id in &self.escolhidas {
-            let Some(Item {
-                fonte: Fonte::Site(vm),
-                ..
-            }) = self.itens.get(id)
-            else {
-                continue;
-            };
-            let Some((arquivo, saida)) = saida_do_site(vm, &destino) else {
+        let pedidos: Vec<(String, Box<PhotoViewModel>, Option<Preset>)> = self
+            .escolhidas
+            .iter()
+            .filter_map(|id| match self.itens.get(id) {
+                Some(Item {
+                    fonte: Fonte::Site(vm),
+                    ..
+                }) => Some((id.clone(), vm.clone(), self.preset_da(id).cloned())),
+                _ => None,
+            })
+            .collect();
+        for (id, vm, preset) in pedidos {
+            let Some((arquivo, saida)) = saida_do_site(&vm, &destino, preset.as_ref()) else {
                 continue;
             };
             self.revelacao.do_site.insert(id.clone(), arquivo.clone());
@@ -1101,6 +1113,41 @@ impl Projecao {
         }
     }
 
+    /// A predefinição trocada da foto `id`, se há.
+    fn preset_da(&self, id: &str) -> Option<&Preset> {
+        let i = *self.revelacoes.get(id)?;
+        self.fontes.as_ref()?.presets.get(i)
+    }
+
+    /// Troca a revelação das `ids` (`None` = volta à da sessão) e refaz a prévia grande do zoom.
+    fn trocar_revelacao(
+        &mut self,
+        ids: Vec<String>,
+        preset: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        for id in ids {
+            let antes = self.revelacoes.get(&id).copied();
+            if antes == preset {
+                continue;
+            }
+            match preset {
+                Some(i) => self.revelacoes.insert(id.clone(), i),
+                None => self.revelacoes.remove(&id),
+            };
+            self.grandes.remove(&id);
+            if self.zoom.as_deref() == Some(id.as_str()) {
+                self.abrir_zoom(id, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// A `arrastada` passa sobre a `alvo` na lista do vídeo: vai para o lugar dela. Diz se mudou.
+    fn passar_sobre(&mut self, arrastada: &str, alvo: &str) -> bool {
+        mover_para(&mut self.escolhidas, arrastada, alvo)
+    }
+
     /// Abre a foto `id` no zoom e pede a revelada grande dela (a mesma que o vídeo vai usar).
     fn abrir_zoom(&mut self, id: String, cx: &mut Context<Self>) {
         self.zoom = Some(id.clone());
@@ -1108,7 +1155,8 @@ impl Projecao {
             match self.itens.get(&id).map(|i| i.fonte.clone()) {
                 Some(Fonte::Site(vm)) => {
                     let destino = catalogo::pasta_das_reveladas(&self.catalogo_raiz);
-                    match saida_do_site(&vm, &destino) {
+                    let preset = self.preset_da(&id).cloned();
+                    match saida_do_site(&vm, &destino, preset.as_ref()) {
                         Some((arquivo, None)) => abrir_grande(id, arquivo, self.recados.0.clone()),
                         Some((arquivo, Some(saida))) => {
                             if let (Some(fontes), Some(conta)) =
@@ -1138,14 +1186,21 @@ impl Projecao {
         cx.notify();
     }
 
-    /// A vizinha da foto do zoom, na ordem da sessão marcada.
+    /// Por onde as setas do zoom andam: a sessão marcada, se a foto é dela; senão (aberta pela
+    /// lista do vídeo, de outra sessão) as escolhidas, na ordem do vídeo.
+    fn lista_do_zoom(&self, id: &str) -> Vec<String> {
+        match self.grupos.get(self.grupo).and_then(|g| g.itens.clone()) {
+            Some(ids) if ids.iter().any(|i| i == id) => ids,
+            _ => self.escolhidas.clone(),
+        }
+    }
+
+    /// A vizinha da foto do zoom.
     fn andar_zoom(&mut self, passo: isize, cx: &mut Context<Self>) {
-        let (Some(atual), Some(ids)) = (
-            self.zoom.clone(),
-            self.grupos.get(self.grupo).and_then(|g| g.itens.clone()),
-        ) else {
+        let Some(atual) = self.zoom.clone() else {
             return;
         };
+        let ids = self.lista_do_zoom(&atual);
         let Some(i) = ids.iter().position(|id| id == &atual) else {
             return;
         };
@@ -1162,11 +1217,7 @@ impl Projecao {
             .get(id)
             .map(|i| i.nome.clone())
             .unwrap_or_default();
-        let ids = self
-            .grupos
-            .get(self.grupo)
-            .and_then(|g| g.itens.clone())
-            .unwrap_or_default();
+        let ids = self.lista_do_zoom(id);
         let posicao = ids.iter().position(|i| i == id);
         let marcada = self.escolhidas.iter().any(|e| e == id);
         // Enquanto a grande não chega, a miniatura grande no lugar (e o aviso embaixo).
@@ -1174,6 +1225,85 @@ impl Projecao {
         let carregando = !self.grandes.contains_key(id);
         let imagem = grande.or_else(|| self.miniaturas.get(id).cloned().flatten());
         let alternar = id.to_string();
+        // 🎨 A coluna das revelações: só para a foto do site (a do computador vai como está).
+        let do_site = matches!(self.itens.get(id).map(|i| &i.fonte), Some(Fonte::Site(_)));
+        let presets: Vec<String> = self
+            .fontes
+            .as_ref()
+            .map(|f| f.presets.iter().map(|p| p.name.clone()).collect())
+            .unwrap_or_default();
+        let escolhida = self.revelacoes.get(id).copied();
+        let coluna_de_revelacoes = (do_site && !presets.is_empty()).then(|| {
+            let opcao = |chave: String,
+                         nome: String,
+                         acesa: bool,
+                         preset: Option<usize>,
+                         alvo: String,
+                         cx: &mut Context<Self>| {
+                let botao = if acesa {
+                    estilo::botao_secundario_pequeno(SharedString::from(chave), cx)
+                } else {
+                    estilo::botao_fantasma_pequeno(SharedString::from(chave), cx)
+                };
+                botao
+                    .w_full()
+                    .justify_start()
+                    .child(nome)
+                    .on_click(cx.listener(move |tela, _, _, cx| {
+                        cx.stop_propagation();
+                        tela.trocar_revelacao(vec![alvo.clone()], preset, cx)
+                    }))
+            };
+            let todas = self.escolhidas.clone();
+            v_flex()
+                .id("projecao-zoom-revelacoes")
+                .w(px(230.))
+                .flex_none()
+                .h_full()
+                .gap(px(6.))
+                .p(px(10.))
+                .rounded(crate::tema::canto(8.))
+                .bg(tema.background.opacity(0.9))
+                .text_color(tema.foreground)
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(Self::secao("Revelação", cx))
+                .child(
+                    v_flex()
+                        .id("projecao-zoom-revelacoes-lista")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .gap(px(2.))
+                        .child(opcao(
+                            "projecao-revelacao-sessao".into(),
+                            "A da sessão".into(),
+                            escolhida.is_none(),
+                            None,
+                            id.to_string(),
+                            cx,
+                        ))
+                        .children(presets.iter().enumerate().map(|(i, nome)| {
+                            opcao(
+                                format!("projecao-revelacao-{i}"),
+                                nome.clone(),
+                                escolhida == Some(i),
+                                Some(i),
+                                id.to_string(),
+                                cx,
+                            )
+                        })),
+                )
+                .child(estilo::desligado(
+                    estilo::botao_contorno_pequeno("projecao-revelacao-todas", cx)
+                        .w_full()
+                        .child("Usar em todas do vídeo")
+                        .on_click(cx.listener(move |tela, _, _, cx| {
+                            cx.stop_propagation();
+                            tela.trocar_revelacao(todas.clone(), escolhida, cx)
+                        })),
+                    self.escolhidas.is_empty(),
+                ))
+        });
         div()
             .id("projecao-zoom")
             .absolute()
@@ -1254,6 +1384,7 @@ impl Projecao {
                                 tela.andar_zoom(-1, cx)
                             })),
                     )
+                    .children(coluna_de_revelacoes)
                     .child(
                         div()
                             .flex_1()
@@ -1607,16 +1738,79 @@ impl Projecao {
                     .map(|i| i.nome.clone())
                     .unwrap_or_default();
                 let tirar = id.clone();
+                let ampliar = id.clone();
+                let miniatura = self.miniaturas.get(id).cloned().flatten();
+                let arrasto = ArrastoDaFoto {
+                    id: id.clone(),
+                    nome: SharedString::from(nome.clone()),
+                    miniatura: miniatura.clone(),
+                };
+                let sob_o_arrasto = id.clone();
                 h_flex()
-                    .gap(px(4.))
+                    .id(SharedString::from(format!("projecao-linha-{id}")))
+                    .gap(px(8.))
+                    .py(px(2.))
+                    .rounded(crate::tema::canto(4.))
+                    .cursor_grab()
+                    // ✋ Arrastar e soltar muda a ordem ao vivo: passar sobre a vizinha já troca o
+                    // lugar, como as guias do app (dono, 18/12/2026: *"possibilite arrastar e soltar"*).
+                    .on_drag(arrasto, |valor, _, _, cx| {
+                        let fantasma = FantasmaDaFoto {
+                            nome: valor.nome.clone(),
+                            miniatura: valor.miniatura.clone(),
+                        };
+                        cx.new(|_| fantasma)
+                    })
+                    .on_drag_move(cx.listener(
+                        move |tela, evento: &gpui_kit::DragMoveEvent<ArrastoDaFoto>, _, cx| {
+                            if !evento.bounds.contains(&evento.event.position) {
+                                return;
+                            }
+                            let arrastada = evento.drag(cx).id.clone();
+                            if tela.passar_sobre(&arrastada, &sob_o_arrasto) {
+                                cx.notify();
+                            }
+                        },
+                    ))
                     .child(
                         div()
-                            .w(px(22.))
+                            .w(px(18.))
                             .text_xs()
                             .text_color(tema.muted_foreground)
                             .child(format!("{}", i + 1)),
                     )
-                    .child(div().flex_1().truncate().text_sm().child(nome))
+                    // A miniatura da escolhida: a ordem do vídeo se confere de olho; o clique abre o zoom.
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("projecao-escolhida-{i}")))
+                            .w(px(64.))
+                            .h(px(48.))
+                            .flex_none()
+                            .rounded(crate::tema::canto(4.))
+                            .overflow_hidden()
+                            .bg(tema.muted)
+                            .cursor_pointer()
+                            .children(
+                                miniatura.map(|m| img(m).size_full().object_fit(ObjectFit::Cover)),
+                            )
+                            .on_click(cx.listener(move |tela, _, _, cx| {
+                                tela.abrir_zoom(ampliar.clone(), cx)
+                            })),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().text_sm().child(nome))
+                            // A revelação trocada, para ver de olho qual foto vai diferente.
+                            .children(self.preset_da(id).map(|p| {
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(tema.muted_foreground)
+                                    .child(p.name.clone())
+                            })),
+                    )
                     .child(
                         estilo::botao_icone_pequeno(
                             SharedString::from(format!("projecao-sobe-{i}")),
@@ -2226,15 +2420,74 @@ impl Render for Projecao {
 
 // ── Contas soltas ───────────────────────────────────────────────────────
 
+/// O que viaja no arrasto de uma foto da lista do vídeo.
+struct ArrastoDaFoto {
+    id: String,
+    nome: SharedString,
+    miniatura: Option<Arc<RenderImage>>,
+}
+
+/// A foto que acompanha o ponteiro durante o arrasto.
+struct FantasmaDaFoto {
+    nome: SharedString,
+    miniatura: Option<Arc<RenderImage>>,
+}
+
+impl Render for FantasmaDaFoto {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tema = cx.theme();
+        h_flex()
+            .gap(px(8.))
+            .p(px(4.))
+            .pr(px(10.))
+            .rounded(crate::tema::canto(6.))
+            .bg(tema.background)
+            .border_1()
+            .border_color(tema.primary)
+            .shadow_lg()
+            .child(
+                div()
+                    .w(px(64.))
+                    .h(px(48.))
+                    .rounded(crate::tema::canto(4.))
+                    .overflow_hidden()
+                    .bg(tema.muted)
+                    .children(
+                        self.miniatura
+                            .clone()
+                            .map(|m| img(m).size_full().object_fit(ObjectFit::Cover)),
+                    ),
+            )
+            .child(div().text_sm().child(self.nome.clone()))
+    }
+}
+
+/// Põe `arrastada` no lugar de `alvo` em `lista`, empurrando as do meio. Diz se mudou.
+fn mover_para(lista: &mut Vec<String>, arrastada: &str, alvo: &str) -> bool {
+    let (Some(de), Some(para)) = (
+        lista.iter().position(|i| i == arrastada),
+        lista.iter().position(|i| i == alvo),
+    ) else {
+        return false;
+    };
+    if de == para {
+        return false;
+    }
+    let item = lista.remove(de);
+    lista.insert(para, item);
+    true
+}
+
 /// A revelada de uma foto do site para a Projeção: o arquivo em `destino` e, se ele ainda não
 /// está em dia com a revelação da foto, a saída do "Exportar" que o faz (e a chave já gravada).
 fn saida_do_site(
     vm: &PhotoViewModel,
     destino: &std::path::Path,
+    preset: Option<&Preset>,
 ) -> Option<(PathBuf, Option<Saida>)> {
     let no_site = vm.pos_venda_foto_id.clone()?;
     let arquivo = destino.join(format!("site-{no_site}.jpg"));
-    let chave = chave_do_site(vm);
+    let chave = chave_do_site(vm, preset);
     if catalogo::revelada_em_dia(&arquivo, &chave) {
         return Some((arquivo, None));
     }
@@ -2243,7 +2496,7 @@ fn saida_do_site(
     let saida = Saida {
         origem: exportar::Origem::Site {
             foto_no_site: no_site,
-            ajustes: persistencia::da_foto(vm),
+            ajustes: ajustes_do_video(vm, preset),
             corte: persistencia::para_crop_settings(&persistencia::corte_da_foto(vm)),
             original_local: None,
             // 🧼 Limpa sempre: o vídeo é a publicação do próprio estúdio, e a prévia marcada
@@ -2254,6 +2507,19 @@ fn saida_do_site(
         destino: arquivo.clone(),
     };
     Some((arquivo, Some(saida)))
+}
+
+/// A revelação com que a foto entra no vídeo: a da sessão ou, trocada, a predefinição aplicada
+/// sobre ela (a mesma conta do clique na Revelação, `presets::aplicado`).
+fn ajustes_do_video(
+    vm: &PhotoViewModel,
+    preset: Option<&Preset>,
+) -> crate::revelacao::processador::Ajustes {
+    let da_sessao = persistencia::da_foto(vm);
+    match preset {
+        Some(p) => crate::revelacao::presets::aplicado(&da_sessao, p),
+        None => da_sessao,
+    }
 }
 
 /// Decodifica a revelada para o zoom, fora da janela.
@@ -2364,10 +2630,10 @@ const PREFIXO_LOCAL: &str = "local:";
 
 /// A chave da revelação de uma foto do site: a revelação inteira (e o versão do recorte: a
 /// marcada de antes de 18/12 não serve mais). Mudou a chave, a foto sai de novo.
-fn chave_do_site(foto: &PhotoViewModel) -> String {
+fn chave_do_site(foto: &PhotoViewModel, preset: Option<&Preset>) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    format!("{:?}", persistencia::da_foto(foto)).hash(&mut hasher);
+    format!("{:?}", ajustes_do_video(foto, preset)).hash(&mut hasher);
     format!("{:?}", persistencia::corte_da_foto(foto)).hash(&mut hasher);
     LADO_MAIOR.hash(&mut hasher);
     format!("site-limpa-{:016x}", hasher.finish())
@@ -2384,7 +2650,7 @@ mod testes {
             pos_venda_foto_id: Some("f1".into()),
             ..Default::default()
         };
-        let chave = chave_do_site(&foto);
+        let chave = chave_do_site(&foto, None);
         assert!(
             chave.starts_with("site-limpa-"),
             "a marcada de antes não é reaproveitada"
@@ -2392,7 +2658,7 @@ mod testes {
         foto.comprada = true;
         assert_eq!(
             chave,
-            chave_do_site(&foto),
+            chave_do_site(&foto, None),
             "levada ou não, a mesma foto limpa"
         );
     }
@@ -2451,6 +2717,38 @@ mod testes {
             linha_da_sessao(&sem_email),
             "17/12/2026 · +55 54 99999-1234"
         );
+    }
+
+    #[test]
+    fn trocar_a_revelacao_revela_a_foto_de_novo() {
+        let foto = PhotoViewModel {
+            id: "site:f1".into(),
+            pos_venda_foto_id: Some("f1".into()),
+            ..Default::default()
+        };
+        let preset = Preset::new(
+            "Sépia forte".into(),
+            [("exposure", 0.8f32)].into_iter().collect(),
+            true,
+        );
+        let da_sessao = chave_do_site(&foto, None);
+        let trocada = chave_do_site(&foto, Some(&preset));
+        assert_ne!(da_sessao, trocada, "outra revelação, outro arquivo");
+        assert_ne!(
+            ajustes_do_video(&foto, Some(&preset)),
+            ajustes_do_video(&foto, None)
+        );
+    }
+
+    #[test]
+    fn arrastar_poe_a_foto_no_lugar_da_outra() {
+        let mut l: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+        assert!(mover_para(&mut l, "a", "c"));
+        assert_eq!(l, ["b", "c", "a", "d"]);
+        assert!(mover_para(&mut l, "d", "b"));
+        assert_eq!(l, ["d", "b", "c", "a"]);
+        assert!(!mover_para(&mut l, "b", "b"));
+        assert!(!mover_para(&mut l, "z", "b"));
     }
 
     #[test]
