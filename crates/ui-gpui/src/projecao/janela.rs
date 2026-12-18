@@ -3,7 +3,7 @@
 //! 1. **Escolha:** à esquerda, as sessões; no meio, as fotos da sessão marcada, cada uma com a
 //!    caixa de marcar; à direita, as escolhidas na ordem do vídeo (setas para mudar a ordem) e o
 //!    nome do vídeo. "Montar projeção" revela as fotos e abre o projetor.
-//! 2. **Projetor:** os quatro modelos, a prévia tocando (640 px, de meio em meio segundo) e os
+//! 2. **Projetor:** os quatro modelos, a prévia tocando (640 px, dez quadros por segundo, com o som do projetor) e os
 //!    três formatos do vídeo, um por vez, com andamento e Cancelar. Os vídeos prontos ficam
 //!    listados, com "Mostrar na pasta".
 //!
@@ -52,9 +52,14 @@ use crate::revelacao::persistencia;
 use crate::sessoes::periodo::{self, EstadoDoPeriodo};
 
 /// De quanto em quanto a janela colhe o que chegou e anda a prévia.
-const PASSO: Duration = Duration::from_millis(100);
-/// Os quadros da prévia vêm de meio em meio segundo.
-const QUADRO_MS: u64 = 500;
+const PASSO: Duration = Duration::from_millis(40);
+/// Os quadros da prévia vêm de décimo em décimo de segundo: de meio em meio, a troca de slide
+/// (o slide subindo, o clarão da lâmpada, o novo caindo, uns 0,4 s) caía entre dois quadros e
+/// nunca aparecia (dono, 18/12/2026: *"ainda não vi as transições"*). O motor faz um quadro em
+/// ~45 ms, folgado para 10 por segundo.
+const QUADRO_MS: u64 = 100;
+/// Quantos quadros a prévia pede adiante do que mostra.
+const ADIANTE: u64 = 6;
 /// Quantas fotos de uma sessão a grade mostra.
 const FOTOS_NA_GRADE: usize = 240;
 /// O lado da miniatura na grade.
@@ -305,6 +310,10 @@ pub struct Projecao {
     quadros_pedidos: HashSet<u64>,
     momento_ms: u64,
     tocando: bool,
+    /// O som do projetor, tocado junto da prévia.
+    som: super::som::SomDaPrevia,
+    /// Onde o motor grava o som da prévia montada.
+    wav_da_previa: Option<PathBuf>,
     geracao: Option<Geracao>,
     prontos: Vec<PathBuf>,
     aviso: Option<(String, bool)>,
@@ -384,6 +393,8 @@ impl Projecao {
             quadros_pedidos: HashSet::new(),
             momento_ms: 0,
             tocando: true,
+            som: Default::default(),
+            wav_da_previa: None,
             geracao: None,
             prontos: Vec::new(),
             aviso: None,
@@ -744,11 +755,13 @@ impl Projecao {
         self.quadros.clear();
         self.quadros_pedidos.clear();
         self.momento_ms = 0;
+        self.som.esquecer();
         let Some(binario) = programa::binario() else {
             self.previa = Previa::Falhou("a Projeção não está disponível neste computador".into());
             return;
         };
         let pasta = self.pasta(cx).join(".previa");
+        self.wav_da_previa = Some(pasta.join(".projetor").join("projetor.wav"));
         let mut args = vec![
             "previa".to_string(),
             "--pasta".into(),
@@ -888,10 +901,24 @@ impl Projecao {
         }
         if matches!(self.etapa, Etapa::Projetor) && self.tocando {
             if let Previa::Pronta { duracao_ms, .. } = self.previa {
-                if duracao_ms > 0 {
+                // Espera o quadro de agora chegar, em vez de pular a troca; o som espera junto.
+                let alvo = self.momento_ms / QUADRO_MS * QUADRO_MS;
+                if duracao_ms > 0 && self.quadros.contains_key(&alvo) {
+                    if !self.som.tocando() {
+                        self.som.tocar_de(self.momento_ms);
+                    }
+                    let antes = self.momento_ms;
                     self.momento_ms = (self.momento_ms + PASSO.as_millis() as u64) % duracao_ms;
-                    self.pedir_quadro(self.momento_ms + QUADRO_MS, duracao_ms);
+                    if self.momento_ms < antes {
+                        // Deu a volta: o som recomeça do início, junto com a imagem.
+                        self.som.tocar_de(0);
+                    }
                     mudou = true;
+                } else if self.som.tocando() {
+                    self.som.parar();
+                }
+                for i in 0..=ADIANTE {
+                    self.pedir_quadro(self.momento_ms + i * QUADRO_MS, duracao_ms);
                 }
             }
         }
@@ -996,7 +1023,12 @@ impl Projecao {
             Recado::DaPrevia(_, evento, quadro) => match evento {
                 Evento::Aberta { duracao_ms, slides } => {
                     self.previa = Previa::Pronta { duracao_ms, slides };
-                    self.pedir_quadro(0, duracao_ms);
+                    if let Some(wav) = self.wav_da_previa.clone() {
+                        self.som.carregar(&wav);
+                    }
+                    for i in 0..=ADIANTE {
+                        self.pedir_quadro(i * QUADRO_MS, duracao_ms);
+                    }
                 }
                 Evento::Quadro { ms, .. } => {
                     if let Some(quadro) = quadro {
@@ -2202,6 +2234,9 @@ impl Projecao {
                         .tooltip(if self.tocando { "Pausar" } else { "Tocar" })
                         .on_click(cx.listener(|tela, _, _, cx| {
                             tela.tocando = !tela.tocando;
+                            if !tela.tocando {
+                                tela.som.parar();
+                            }
                             cx.notify();
                         })),
                     )
@@ -2357,6 +2392,7 @@ impl Projecao {
                             .on_click(cx.listener(|tela, _, _, cx| {
                                 tela.programa_da_previa = None;
                                 tela.previa = Previa::Nada;
+                                tela.som.esquecer();
                                 tela.etapa = Etapa::Escolha;
                                 cx.notify();
                             })),

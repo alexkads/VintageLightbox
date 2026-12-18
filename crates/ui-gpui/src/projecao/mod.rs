@@ -21,6 +21,7 @@
 pub mod catalogo;
 mod janela;
 pub mod programa;
+mod som;
 
 use gpui_kit::{div, prelude::*, px, AnyElement, AnyWindowHandle, App, Global};
 
