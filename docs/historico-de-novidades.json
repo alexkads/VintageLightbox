@@ -1,5 +1,17 @@
 [
   {
+    "versao": "0.1.211",
+    "data": "2026-12-18",
+    "titulo": "Projeção vintage no VintageLightbox de sempre: vídeos de projetor antigo com as fotos das sessões, para o TikTok, o Instagram e o YouTube.",
+    "importante": false,
+    "novidades": [
+      "Novo botão \"Projeção vintage\" no pé da barra lateral: escolha à mão as fotos do acervo das sessões do site, de vários clientes, com busca, filtro de datas e zoom; arraste para mudar a ordem e troque a revelação de cada foto.",
+      "Todos os formatos das redes, em 1080: 9:16 (TikTok, Reels, Stories e Shorts), 4:5 (feed do Instagram), 1:1 e 16:9 (YouTube). A prévia já toca no formato escolhido, e cada preset se ajusta: cor do filme, onde a luz cai, chuvisco, poeira e lente.",
+      "A troca de slide é a do carrossel de verdade, com a luz da lâmpada entre um slide e outro e o som do motor, da catraca e das engrenagens. As fotos entram limpas, sem a marca d'água, e o vídeo fica na pasta Projeção do catálogo."
+    ],
+    "por_que_atualizar": "Para criar as publicações das redes com o acervo das sessões sem sair do VintageLightbox. Na primeira atualização, a Projeção leva alguns minutos a mais para ficar pronta."
+  },
+  {
     "versao": "0.1.210",
     "data": "2026-12-17",
     "titulo": "Na nova interface, em teste, a sessão inteira já anda: do cliente à negociação no balcão.",

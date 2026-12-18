@@ -1,11 +1,11 @@
 {
-  "versao": "0.1.210",
-  "titulo": "Na nova interface, em teste, a sessão inteira já anda: do cliente à negociação no balcão.",
+  "versao": "0.1.211",
+  "titulo": "Projeção vintage no VintageLightbox de sempre: vídeos de projetor antigo com as fotos das sessões, para o TikTok, o Instagram e o YouTube.",
   "importante": false,
   "novidades": [
-    "Na nova interface (\"Testar Beta\", no pé da barra lateral), a lista de Sessões filtra por período e situação e mostra o espaço em uso, e a sessão abre com as fotos, os dados do cliente e o botão de avisar o cliente.",
-    "A tela do cliente também funciona na nova interface: vai para o segundo monitor em tela cheia, mostra a foto sem marca d'água e alterna para a grade de fotos.",
-    "Na nova interface, a negociação no balcão (desconto, cortesia, parceiro) já se faz pelo menu da foto, e o QR do atendimento pelo WhatsApp aparece no canto da tela do cliente. A tecla I liga e desliga o QR."
+    "Novo botão \"Projeção vintage\" no pé da barra lateral: escolha à mão as fotos do acervo das sessões do site, de vários clientes, com busca, filtro de datas e zoom; arraste para mudar a ordem e troque a revelação de cada foto.",
+    "Todos os formatos das redes, em 1080: 9:16 (TikTok, Reels, Stories e Shorts), 4:5 (feed do Instagram), 1:1 e 16:9 (YouTube). A prévia já toca no formato escolhido, e cada preset se ajusta: cor do filme, onde a luz cai, chuvisco, poeira e lente.",
+    "A troca de slide é a do carrossel de verdade, com a luz da lâmpada entre um slide e outro e o som do motor, da catraca e das engrenagens. As fotos entram limpas, sem a marca d'água, e o vídeo fica na pasta Projeção do catálogo."
   ],
-  "por_que_atualizar": "Para testar a sessão inteira na nova interface e nos dizer o que falta, pelo botão \"Relatar problema\" dela."
+  "por_que_atualizar": "Para criar as publicações das redes com o acervo das sessões sem sair do VintageLightbox. Na primeira atualização, a Projeção leva alguns minutos a mais para ficar pronta."
 }

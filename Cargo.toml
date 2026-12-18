@@ -27,7 +27,7 @@ members = [
 # lints dele entrariam no workspace.
 # 🧪 A Beta RavenRS (#51) é um workspace à parte, com Cargo.lock e target próprios:
 # o RavenRS nunca mexe nas versões que o ui-gpui resolve.
-exclude = ["vendor/gpui-pre-linux", "vendor/gpui-pre", "vendor/gpui-pre-wgpu", "vendor/gpui-pre-windows", "crates/ui-ravenrs"]
+exclude = ["vendor/gpui-pre-linux", "vendor/gpui-pre", "vendor/gpui-pre-wgpu", "vendor/gpui-pre-windows", "crates/ui-ravenrs", "crates/projetor"]
 
 # 🖥️ O Wayland do GPUI ignorava o `display_id` de uma janela comum, e a Tela do
 # cliente nascia no monitor que o GNOME quisesse (2026-10-03). O patch é de
@@ -39,7 +39,7 @@ gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
 
 [workspace.package]
-version = "0.1.210"
+version = "0.1.211"
 edition = "2021"
 authors = ["VintageLightbox Team"]
 license = "MIT"
