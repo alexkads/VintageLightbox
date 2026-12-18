@@ -713,6 +713,23 @@ impl Aplicativo {
             .footer(
                 v_flex()
                     .w_full()
+                    .child(crate::projecao::botao_da_barra(
+                        aberto,
+                        {
+                            let sessoes = self.sessoes.downgrade();
+                            move |cx| {
+                                let (titulos, aberta) = sessoes
+                                    .upgrade()
+                                    .map(|s| {
+                                        let s = s.read(cx);
+                                        (s.titulos(), s.aberta().map(str::to_owned))
+                                    })
+                                    .unwrap_or_default();
+                                crate::projecao::abrir(titulos, aberta, cx);
+                            }
+                        },
+                        cx,
+                    ))
                     .children(crate::beta_ravenrs::botao_da_barra(aberto, cx))
                     .child(self.botao_da_conta(cx)),
             )

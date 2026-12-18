@@ -1248,6 +1248,15 @@ impl Sessoes {
         self.aberta.as_deref()
     }
 
+    /// 🎞️ O título de cada sessão da lista pelo id, para a Projeção vintage nomear as sessões
+    /// das fotos deste computador (#99).
+    pub fn titulos(&self) -> std::collections::HashMap<String, String> {
+        self.galerias
+            .iter()
+            .map(|g| (g.id.clone(), g.titulo.clone()))
+            .collect()
+    }
+
     pub fn quantas(&self) -> usize {
         self.galerias.len()
     }

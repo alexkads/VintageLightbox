@@ -462,6 +462,39 @@ $cli = Join-Path $env:CARGO_TARGET_DIR "$Alvo\instalador\vlb.exe"
 Correr { cargo "+$Toolchain" build --profile instalador --manifest-path (Join-Path $Fonte "Cargo.toml") -p vlb-controle --bin vlb --target $Alvo }
 if (-not (Test-Path $cli)) { throw "a compilacao nao deixou a CLI $cli" }
 
+# -- A Projecao vintage (#99): o motor a parte, que nao segura o app ----------
+# O `vintagelightbox-projetor` (`crates/projetor`, workspace proprio) leva o
+# RavenRS e pede Rust 1.95. Compila aqui, depois do app, para estar pronto no
+# clique; se falhar, o app atualiza do mesmo jeito, e a Projecao so diz que nao
+# esta disponivel nesta maquina. O cache fica em `target-projetor`.
+$projetor = $null
+if (-not $Seco -and (Test-Path (Join-Path $Fonte "crates\projetor\Cargo.toml"))) {
+    Diga "compilando a Projecao vintage (na primeira vez, mais 10 a 30 minutos)"
+    try {
+        $versaoDoRust = (& rustup run $Toolchain rustc --version 2>$null) -replace '^rustc (\d+\.\d+).*', '$1'
+        if ($versaoDoRust -and ([version]$versaoDoRust -lt [version]"1.95")) {
+            Correr { rustup update $Toolchain }
+        }
+        $alvoDoProjetor = Join-Path $Casa "target-projetor"
+        $antesDoAlvo = $env:CARGO_TARGET_DIR
+        $env:CARGO_TARGET_DIR = $alvoDoProjetor
+        try {
+            Correr { cargo "+$Toolchain" build --release --manifest-path (Join-Path $Fonte "crates\projetor\Cargo.toml") --bin vintagelightbox-projetor --target $Alvo }
+        } finally {
+            $env:CARGO_TARGET_DIR = $antesDoAlvo
+        }
+        $candidato = Join-Path $alvoDoProjetor "$Alvo\release\vintagelightbox-projetor.exe"
+        if (Test-Path $candidato) {
+            $projetor = $candidato
+            Ok "Projecao vintage pronta"
+        } else {
+            Aviso "a Projecao vintage nao compilou; o app atualiza sem ela"
+        }
+    } catch {
+        Aviso "a Projecao vintage nao compilou; o app atualiza sem ela"
+    }
+}
+
 # ── Conferir o binario novo antes de tocar no instalado ──────────────────────
 # 🔑 **O que funciona nao e tocado ate o novo provar que abre** (dono,
 #    2026-09-25: "nao pode corromper a aplicacao que ja esta funcionando").
@@ -551,6 +584,10 @@ try {
     Copy-Item $binario $exe -Force
     Afastar (Join-Path $Destino "vlb.exe")
     Copy-Item $cli (Join-Path $Destino "vlb.exe") -Force
+    if ($projetor) {
+        Afastar (Join-Path $Destino "vintagelightbox-projetor.exe")
+        Copy-Item $projetor (Join-Path $Destino "vintagelightbox-projetor.exe") -Force
+    }
     # O executavel liga com as DLLs do MinGW (libstdc++, libgcc, winpthread).
     # Fora do PATH do MSYS2 ele nao abriria, entao elas vao junto.
     foreach ($dll in "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll") {
@@ -1247,6 +1284,36 @@ fi
 VERSAO="$(sed -n '/^\[workspace\.package\]/,/^\[/p' "$FONTE/Cargo.toml" 2>/dev/null | sed -n 's/^version *= *"\(.*\)"/\1/p' | head -1)"
 [ -n "$VERSAO" ] || VERSAO="0.0.0"
 
+# ── A Projeção vintage (#99): o motor à parte, que não segura o app ───────────
+# 🎞️ O `vintagelightbox-projetor` (`crates/projetor`, workspace próprio) leva o
+#    RavenRS e pede Rust 1.95. Compila aqui, depois do app, para estar pronto no
+#    clique; **se falhar, o app atualiza do mesmo jeito**, e a Projeção só diz
+#    que não está disponível nesta máquina. O cache fica em `target-projetor`.
+PROJETOR=""
+if [ "$SECO" -eq 0 ] && [ -f "$FONTE/crates/projetor/Cargo.toml" ]; then
+  diga "compilando a Projeção vintage (na primeira vez, mais 10 a 30 minutos)"
+  COMPILADOR_DO_PROJETOR=""
+  MENOR_DO_RUST="$(rustc --version 2>/dev/null | sed -n 's/^rustc 1\.\([0-9]*\).*/\1/p')"
+  if [ -n "$MENOR_DO_RUST" ] && [ "$MENOR_DO_RUST" -lt 95 ]; then
+    if rustup toolchain install 1.95.0 --profile minimal >/dev/null 2>&1; then
+      COMPILADOR_DO_PROJETOR="+1.95.0"
+    fi
+  fi
+  # shellcheck disable=SC2086
+  if CARGO_TARGET_DIR="$CASA/target-projetor" cargo $COMPILADOR_DO_PROJETOR build --release \
+      --manifest-path "$FONTE/crates/projetor/Cargo.toml" --bin vintagelightbox-projetor; then
+    CANDIDATO="$CASA/target-projetor/release/vintagelightbox-projetor"
+    if [ -x "$CANDIDATO" ] && "$CANDIDATO" --versao >/dev/null 2>&1; then
+      PROJETOR="$CANDIDATO"
+      ok "Projeção vintage pronta"
+    else
+      aviso "a Projeção vintage compilou mas não abriu; o app atualiza sem ela"
+    fi
+  else
+    aviso "a Projeção vintage não compilou; o app atualiza sem ela"
+  fi
+fi
+
 # ── Conferir o binário novo antes de tocar no instalado ───────────────────────
 # 🔑 **O que funciona não é tocado até o novo provar que abre** (dono,
 #    2026-09-25: "não pode corromper a aplicação que já está funcionando").
@@ -1310,6 +1377,7 @@ if [ "$SISTEMA" = "Darwin" ]; then
   mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
   cp "$BINARIO" "$APP/Contents/MacOS/ui-gpui"
   cp "$CLI" "$APP/Contents/MacOS/vlb"
+  if [ -n "$PROJETOR" ]; then cp "$PROJETOR" "$APP/Contents/MacOS/vintagelightbox-projetor"; fi
   cp "$FONTE/empacotamento/icones/icone.icns" "$APP/Contents/Resources/icone.icns"
   # 🔑 O identificador é o mesmo do `.dmg` (`empacotamento/packager.toml`): é
   #    por ele que o macOS lembra as permissões já concedidas ao app GPUI.
@@ -1384,6 +1452,13 @@ else
   mkdir -p "$DESTINO/bin" "$DESTINO/share/applications" "$DESTINO/share/icons/hicolor/256x256/apps"
   install -m 755 "$CLI" "$DESTINO/bin/.vlb.novo"
   mv -f "$DESTINO/bin/.vlb.novo" "$DESTINO/bin/vlb"
+  if [ -n "$PROJETOR" ]; then
+    if install -m 755 "$PROJETOR" "$DESTINO/bin/.vintagelightbox-projetor.novo"; then
+      mv -f "$DESTINO/bin/.vintagelightbox-projetor.novo" "$DESTINO/bin/vintagelightbox-projetor"
+    else
+      aviso "não consegui copiar a Projeção vintage; o app segue sem ela"
+    fi
+  fi
   # 🔑 **Trocar sem corromper.** O novo é copiado ao lado; o instalado fica
   #    como `.anterior`; o novo entra por `mv`, que é atômico no mesmo disco —
   #    não há instante sem app. O app aberto segue com o arquivo antigo.

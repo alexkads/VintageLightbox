@@ -69,6 +69,7 @@ pub mod modal;
 pub mod montagem;
 pub mod pdf;
 pub mod pos_venda;
+pub mod projecao;
 pub mod recuperacao;
 /// Os ícones do site e as imagens da capa, embutidos.
 pub mod recursos;

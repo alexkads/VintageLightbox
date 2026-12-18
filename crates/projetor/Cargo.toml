@@ -1,0 +1,43 @@
+# 🎞️ A Projeção vintage para o app de sempre (alexkads/VintageLightbox#99).
+#
+# O binário `vintagelightbox-projetor`, sem tela: o motor do EffectCraft (`ravenrs-effects`) que
+# a Projeção da Beta usa, para o `ui-gpui` chamar como programa à parte. A tela é do `ui-gpui`
+# (gpui-kit); aqui só o motor, conversando por linhas JSON (ver `src/main.rs`).
+#
+# 🪨 **Workspace à parte, de propósito**, como a Beta: o RavenRS e o wgpu dele nunca mexem nas
+# versões que o `ui-gpui` resolve, e uma compilação que falha aqui não impede a do app. O
+# instalador compila este crate depois do app, com Rust ≥ 1.95 (o piso do motor).
+#
+#   cargo build --manifest-path crates/projetor/Cargo.toml
+[package]
+name = "projetor"
+description = "VintageLightbox: o motor da Projeção vintage, sem tela, para o app de sempre"
+version = "0.1.0"
+edition = "2024"
+# O motor de vídeo (ravenrs-effects) pede 1.95; o app de sempre segue no piso 1.92.
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "vintagelightbox-projetor"
+path = "src/main.rs"
+
+[dependencies]
+# 🔒 No mesmo `rev` da Beta (`crates/ui-ravenrs/Cargo.toml`): as duas montam o mesmo vídeo.
+ravenrs-effects-video-cli = { git = "https://github.com/alexkads/RavenRS", rev = "050b448a41e9b7f66d52cf88a4fc22502c34a88b" }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+# 🧪 Testar é no perfil dev (dono, 15/12/2026): o motor otimizado, para o vídeo sair em tempo de
+# teste; este crate sem otimização, para recompilar em segundos.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+debug = false
+
+[workspace]

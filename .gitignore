@@ -67,3 +67,6 @@ vintage_lightbox.db
 
 # Worktrees das sessões (issue e PR)
 .claude/worktrees/
+
+# 🎞️ O motor da Projeção (#99), workspace à parte: o target dele.
+/crates/projetor/target/
