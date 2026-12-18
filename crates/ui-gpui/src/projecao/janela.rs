@@ -182,6 +182,8 @@ pub struct Fontes {
 enum Recado {
     Catalogo(Result<Vec<FotoDoCatalogo>, String>),
     Miniatura(String, Option<Arc<RenderImage>>),
+    /// A foto grande do zoom, já revelada e decodificada.
+    Grande(String, Option<Arc<RenderImage>>),
     Revelando(usize),
     Reveladas(Result<Vec<FotoDaProjecao>, String>),
     /// Da prévia de uma montagem (`revisao`): os quadros chegam já decodificados.
@@ -272,6 +274,13 @@ pub struct Projecao {
     /// O calendário aberto (o mês desenhado e o primeiro clique de um intervalo).
     periodo_aberto: Option<EstadoDoPeriodo>,
     _busca_ativa: gpui_kit::Subscription,
+    /// 🔍 A foto aberta no zoom (dono, 18/12/2026: *"preciso de um zoom"*): a revelada grande,
+    /// com as setas para a vizinha e o "pôr no vídeo" ali mesmo.
+    zoom: Option<String>,
+    grandes: HashMap<String, Option<Arc<RenderImage>>>,
+    /// A revelação que o zoom pediu ao "Exportar": o destino de cada foto pelo id dela.
+    zoom_destinos: HashMap<PathBuf, String>,
+    zoom_andamento: (Sender<Andamento>, Receiver<Andamento>),
     /// O nome do vídeo quando o campo fica vazio: o da sessão que veio aberta, ou o compilado.
     nome_padrao: String,
     etapa: Etapa,
@@ -349,6 +358,10 @@ impl Projecao {
             faixa: None,
             periodo_aberto: None,
             _busca_ativa: busca_ativa,
+            zoom: None,
+            grandes: HashMap::new(),
+            zoom_destinos: HashMap::new(),
+            zoom_andamento: channel(),
             nome_padrao: format!("Compilado de {}", hoje()),
             etapa: Etapa::Escolha,
             revelacao: Revelacao::default(),
@@ -616,30 +629,14 @@ impl Projecao {
             else {
                 continue;
             };
-            let Some(no_site) = vm.pos_venda_foto_id.clone() else {
+            let Some((arquivo, saida)) = saida_do_site(vm, &destino) else {
                 continue;
             };
-            let arquivo = destino.join(format!("site-{no_site}.jpg"));
-            let chave = chave_do_site(vm);
             self.revelacao.do_site.insert(id.clone(), arquivo.clone());
-            if catalogo::revelada_em_dia(&arquivo, &chave) {
-                self.revelacao.feitas_no_site += 1;
-                continue;
+            match saida {
+                None => self.revelacao.feitas_no_site += 1,
+                Some(saida) => saidas.push(saida),
             }
-            let _ = std::fs::write(arquivo.with_extension("chave"), &chave);
-            saidas.push(Saida {
-                origem: exportar::Origem::Site {
-                    foto_no_site: no_site,
-                    ajustes: persistencia::da_foto(vm),
-                    corte: persistencia::para_crop_settings(&persistencia::corte_da_foto(vm)),
-                    original_local: None,
-                    // 🧼 Limpa sempre: o vídeo é a publicação do próprio estúdio, e a prévia marcada
-                    // saía "zebrada" (dono, 18/12/2026). A marca d'água (C27) protege a foto que
-                    // vai para fora do estúdio sem ser comprada, e o vídeo não é entrega ao cliente.
-                    levada: true,
-                },
-                destino: arquivo,
-            });
         }
         if saidas.is_empty() {
             self.revelacao.site_terminou = true;
@@ -851,6 +848,22 @@ impl Projecao {
             mudou = true;
             self.colher_do_site(recado, cx);
         }
+        while let Ok(andamento) = self.zoom_andamento.1.try_recv() {
+            mudou = true;
+            match andamento {
+                Andamento::Feita { destino } => {
+                    if let Some(id) = self.zoom_destinos.remove(&destino) {
+                        abrir_grande(id, destino, self.recados.0.clone());
+                    }
+                }
+                Andamento::Falhou { destino, .. } => {
+                    if let Some(id) = self.zoom_destinos.remove(&destino) {
+                        self.grandes.insert(id, None);
+                    }
+                }
+                _ => {}
+            }
+        }
         while let Ok(andamento) = self.andamento.1.try_recv() {
             mudou = true;
             match andamento {
@@ -949,6 +962,9 @@ impl Projecao {
             Recado::Catalogo(Err(_)) => self.lendo_o_catalogo = false,
             Recado::Miniatura(id, miniatura) => {
                 self.miniaturas.insert(id, miniatura);
+            }
+            Recado::Grande(id, imagem) => {
+                self.grandes.insert(id, imagem);
             }
             Recado::Revelando(feitas) => {
                 self.revelacao.feitas_locais = feitas;
@@ -1083,6 +1099,181 @@ impl Projecao {
             self.escolhidas.swap(i, j);
             cx.notify();
         }
+    }
+
+    /// Abre a foto `id` no zoom e pede a revelada grande dela (a mesma que o vídeo vai usar).
+    fn abrir_zoom(&mut self, id: String, cx: &mut Context<Self>) {
+        self.zoom = Some(id.clone());
+        if !self.grandes.contains_key(&id) && !self.zoom_destinos.values().any(|v| v == &id) {
+            match self.itens.get(&id).map(|i| i.fonte.clone()) {
+                Some(Fonte::Site(vm)) => {
+                    let destino = catalogo::pasta_das_reveladas(&self.catalogo_raiz);
+                    match saida_do_site(&vm, &destino) {
+                        Some((arquivo, None)) => abrir_grande(id, arquivo, self.recados.0.clone()),
+                        Some((arquivo, Some(saida))) => {
+                            if let (Some(fontes), Some(conta)) =
+                                (self.fontes.as_ref(), self.conta(cx))
+                            {
+                                self.zoom_destinos.insert(arquivo, id);
+                                fontes.exportador.exportar(
+                                    vec![saida],
+                                    ExportOptions::default()
+                                        .with_quality(92)
+                                        .with_longest_edge(LADO_MAIOR),
+                                    Some(conta),
+                                    None,
+                                    Arc::new(AtomicBool::new(false)),
+                                    self.zoom_andamento.0.clone(),
+                                );
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                // A do computador: o arquivo dela, aberto grande.
+                Some(Fonte::Local(caminho)) => abrir_grande(id, caminho, self.recados.0.clone()),
+                None => {}
+            }
+        }
+        cx.notify();
+    }
+
+    /// A vizinha da foto do zoom, na ordem da sessão marcada.
+    fn andar_zoom(&mut self, passo: isize, cx: &mut Context<Self>) {
+        let (Some(atual), Some(ids)) = (
+            self.zoom.clone(),
+            self.grupos.get(self.grupo).and_then(|g| g.itens.clone()),
+        ) else {
+            return;
+        };
+        let Some(i) = ids.iter().position(|id| id == &atual) else {
+            return;
+        };
+        let j = i as isize + passo;
+        if j >= 0 && (j as usize) < ids.len() {
+            self.abrir_zoom(ids[j as usize].clone(), cx);
+        }
+    }
+
+    fn render_zoom(&self, id: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let tema = cx.theme().clone();
+        let nome = self
+            .itens
+            .get(id)
+            .map(|i| i.nome.clone())
+            .unwrap_or_default();
+        let ids = self
+            .grupos
+            .get(self.grupo)
+            .and_then(|g| g.itens.clone())
+            .unwrap_or_default();
+        let posicao = ids.iter().position(|i| i == id);
+        let marcada = self.escolhidas.iter().any(|e| e == id);
+        // Enquanto a grande não chega, a miniatura grande no lugar (e o aviso embaixo).
+        let grande = self.grandes.get(id).cloned().flatten();
+        let carregando = !self.grandes.contains_key(id);
+        let imagem = grande.or_else(|| self.miniaturas.get(id).cloned().flatten());
+        let alternar = id.to_string();
+        div()
+            .id("projecao-zoom")
+            .absolute()
+            .inset_0()
+            .bg(gpui_kit::black().opacity(0.94))
+            .flex()
+            .flex_col()
+            .p(px(20.))
+            .gap(px(12.))
+            .on_click(cx.listener(|tela, _, _, cx| {
+                tela.zoom = None;
+                cx.notify();
+            }))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .text_color(gpui_kit::white())
+                    .child(
+                        h_flex()
+                            .gap(px(10.))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(nome))
+                            .children(posicao.map(|p| {
+                                div()
+                                    .text_sm()
+                                    .text_color(tema.muted_foreground)
+                                    .child(format!("{} de {}", p + 1, ids.len()))
+                            }))
+                            .when(carregando, |h| {
+                                h.child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(tema.muted_foreground)
+                                        .child("Revelando em tamanho grande…"),
+                                )
+                            }),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(8.))
+                            .child(
+                                if marcada {
+                                    estilo::botao_contorno_pequeno("projecao-zoom-marcar", cx)
+                                        .icon(Icon::new(Icone::Minus))
+                                        .child("Tirar do vídeo")
+                                } else {
+                                    estilo::botao_primario("projecao-zoom-marcar", cx)
+                                        .icon(Icon::new(Icone::Plus))
+                                        .child("Pôr no vídeo")
+                                }
+                                .on_click(cx.listener(
+                                    move |tela, _, _, cx| {
+                                        cx.stop_propagation();
+                                        tela.alternar(&alternar, cx)
+                                    },
+                                )),
+                            )
+                            .child(
+                                estilo::botao_icone_pequeno("projecao-zoom-fechar", Icone::X)
+                                    .tooltip("Fechar o zoom")
+                                    .on_click(cx.listener(|tela, _, _, cx| {
+                                        cx.stop_propagation();
+                                        tela.zoom = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(px(12.))
+                    .child(
+                        estilo::botao_icone_pequeno("projecao-zoom-antes", Icone::ChevronLeft)
+                            .tooltip("A foto anterior")
+                            .on_click(cx.listener(|tela, _, _, cx| {
+                                cx.stop_propagation();
+                                tela.andar_zoom(-1, cx)
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .children(
+                                imagem.map(|m| img(m).size_full().object_fit(ObjectFit::Contain)),
+                            ),
+                    )
+                    .child(
+                        estilo::botao_icone_pequeno("projecao-zoom-depois", Icone::ChevronRight)
+                            .tooltip("A próxima foto")
+                            .on_click(cx.listener(|tela, _, _, cx| {
+                                cx.stop_propagation();
+                                tela.andar_zoom(1, cx)
+                            })),
+                    ),
+            )
     }
 
     fn escolher_grupo(&mut self, i: usize, cx: &mut Context<Self>) {
@@ -1349,6 +1540,7 @@ impl Projecao {
                     let marcada = self.escolhidas.contains(&id);
                     let miniatura = self.miniaturas.get(&id).cloned().flatten();
                     let alternar = id.clone();
+                    let ampliar = id.clone();
                     v_flex()
                         .id(SharedString::from(format!("projecao-foto-{id}")))
                         .w(px(LADO_DA_MINIATURA))
@@ -1363,12 +1555,29 @@ impl Projecao {
                                 .bg(tema.muted)
                                 .border_2()
                                 .border_color(if marcada { tema.primary } else { tema.border })
+                                .relative()
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .children(
                                     miniatura
                                         .map(|m| img(m).size_full().object_fit(ObjectFit::Cover)),
+                                )
+                                // 🔍 A lupa abre o zoom; o resto do cartão segue marcando.
+                                .child(
+                                    div().absolute().top(px(6.)).right(px(6.)).child(
+                                        estilo::botao_icone_pequeno(
+                                            SharedString::from(format!("projecao-lupa-{id}")),
+                                            Icone::ZoomIn,
+                                        )
+                                        .tooltip("Ver grande")
+                                        .on_click(
+                                            cx.listener(move |tela, _, _, cx| {
+                                                cx.stop_propagation();
+                                                tela.abrir_zoom(ampliar.clone(), cx)
+                                            }),
+                                        ),
+                                    ),
                                 ),
                         )
                         .child(
@@ -2001,16 +2210,59 @@ impl Render for Projecao {
                 .into_any_element(),
             Etapa::Projetor => self.render_projetor(cx),
         };
+        let zoom = match (&self.etapa, self.zoom.clone()) {
+            (Etapa::Escolha, Some(id)) => Some(self.render_zoom(&id, cx)),
+            _ => None,
+        };
         div()
             .size_full()
+            .relative()
             .bg(tema.background)
             .text_color(tema.foreground)
-            .p(px(20.))
-            .child(conteudo)
+            .child(div().size_full().p(px(20.)).child(conteudo))
+            .children(zoom)
     }
 }
 
 // ── Contas soltas ───────────────────────────────────────────────────────
+
+/// A revelada de uma foto do site para a Projeção: o arquivo em `destino` e, se ele ainda não
+/// está em dia com a revelação da foto, a saída do "Exportar" que o faz (e a chave já gravada).
+fn saida_do_site(
+    vm: &PhotoViewModel,
+    destino: &std::path::Path,
+) -> Option<(PathBuf, Option<Saida>)> {
+    let no_site = vm.pos_venda_foto_id.clone()?;
+    let arquivo = destino.join(format!("site-{no_site}.jpg"));
+    let chave = chave_do_site(vm);
+    if catalogo::revelada_em_dia(&arquivo, &chave) {
+        return Some((arquivo, None));
+    }
+    let _ = std::fs::create_dir_all(destino);
+    let _ = std::fs::write(arquivo.with_extension("chave"), &chave);
+    let saida = Saida {
+        origem: exportar::Origem::Site {
+            foto_no_site: no_site,
+            ajustes: persistencia::da_foto(vm),
+            corte: persistencia::para_crop_settings(&persistencia::corte_da_foto(vm)),
+            original_local: None,
+            // 🧼 Limpa sempre: o vídeo é a publicação do próprio estúdio, e a prévia marcada
+            // saía "zebrada" (dono, 18/12/2026). A marca d'água (C27) protege a foto que vai
+            // para fora do estúdio sem ser comprada, e o vídeo não é entrega ao cliente.
+            levada: true,
+        },
+        destino: arquivo.clone(),
+    };
+    Some((arquivo, Some(saida)))
+}
+
+/// Decodifica a revelada para o zoom, fora da janela.
+fn abrir_grande(id: String, arquivo: PathBuf, enviar: Sender<Recado>) {
+    std::thread::spawn(move || {
+        let imagem = image::open(&arquivo).ok().map(crate::imagem::para_gpui);
+        let _ = enviar.send(Recado::Grande(id, imagem));
+    });
+}
 
 /// A linha de baixo de uma sessão na lista: o dia e o contato do cliente, para achá-la de olho.
 fn linha_da_sessao(s: &SessaoFotografica) -> String {
