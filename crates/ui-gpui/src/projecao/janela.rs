@@ -293,6 +293,12 @@ pub struct Projecao {
     /// entrada, a foto vai com a revelação da sessão.
     revelacoes: HashMap<String, usize>,
     grandes: HashMap<String, Option<Arc<RenderImage>>>,
+    /// 🔁 Com que revelação está a grande de cada foto, e com qual se está revelando agora.
+    /// A última escolha sempre vale: trocar de novo com uma revelação ainda a caminho era
+    /// descartado, e a foto ficava com a anterior (dono, 18/12/2026: *"os efeitos dos presets
+    /// não estão sendo aplicados"*).
+    versao_grande: HashMap<String, Option<usize>>,
+    revelando_grande: HashMap<String, Option<usize>>,
     /// A revelação que o zoom pediu ao "Exportar": o destino de cada foto pelo id dela.
     zoom_destinos: HashMap<PathBuf, String>,
     zoom_andamento: (Sender<Andamento>, Receiver<Andamento>),
@@ -380,6 +386,8 @@ impl Projecao {
             zoom: None,
             revelacoes: HashMap::new(),
             grandes: HashMap::new(),
+            versao_grande: HashMap::new(),
+            revelando_grande: HashMap::new(),
             zoom_destinos: HashMap::new(),
             zoom_andamento: channel(),
             nome_padrao: format!("Compilado de {}", hoje()),
@@ -886,7 +894,8 @@ impl Projecao {
                 }
                 Andamento::Falhou { destino, .. } => {
                     if let Some(id) = self.zoom_destinos.remove(&destino) {
-                        self.grandes.insert(id, None);
+                        self.revelando_grande.remove(&id);
+                        self.grandes.entry(id).or_insert(None);
                     }
                 }
                 _ => {}
@@ -1006,7 +1015,13 @@ impl Projecao {
                 self.miniaturas.insert(id, miniatura);
             }
             Recado::Grande(id, imagem) => {
-                self.grandes.insert(id, imagem);
+                let feita = self.revelando_grande.remove(&id).flatten();
+                self.grandes.insert(id.clone(), imagem);
+                self.versao_grande.insert(id.clone(), feita);
+                // Trocou de novo enquanto esta vinha: revela a que vale agora.
+                if feita != self.revelacoes.get(&id).copied() {
+                    self.revelar_grande(id, cx);
+                }
             }
             Recado::Revelando(feitas) => {
                 self.revelacao.feitas_locais = feitas;
@@ -1245,7 +1260,6 @@ impl Projecao {
                 Some(i) => self.revelacoes.insert(id.clone(), i),
                 None => self.revelacoes.remove(&id),
             };
-            self.grandes.remove(&id);
             // Revela já com a nova: a miniatura da lista e o zoom mostram a troca.
             self.revelar_grande(id, cx);
         }
@@ -1266,7 +1280,10 @@ impl Projecao {
     /// Revela a foto `id` em tamanho grande (com a revelação trocada, se há), para o zoom e para
     /// a miniatura da lista do vídeo.
     fn revelar_grande(&mut self, id: String, cx: &mut Context<Self>) {
-        if !self.grandes.contains_key(&id) && !self.zoom_destinos.values().any(|v| v == &id) {
+        let quer = self.revelacoes.get(&id).copied();
+        let em_dia = self.grandes.contains_key(&id) && self.versao_grande.get(&id) == Some(&quer);
+        if !em_dia && !self.revelando_grande.contains_key(&id) {
+            self.revelando_grande.insert(id.clone(), quer);
             match self.itens.get(&id).map(|i| i.fonte.clone()) {
                 Some(Fonte::Site(vm)) => {
                     let destino = catalogo::pasta_das_reveladas(&self.catalogo_raiz);
@@ -1288,14 +1305,20 @@ impl Projecao {
                                     Arc::new(AtomicBool::new(false)),
                                     self.zoom_andamento.0.clone(),
                                 );
+                            } else {
+                                self.revelando_grande.remove(&id);
                             }
                         }
-                        None => {}
+                        None => {
+                            self.revelando_grande.remove(&id);
+                        }
                     }
                 }
                 // A do computador: o arquivo dela, aberto grande.
                 Some(Fonte::Local(caminho)) => abrir_grande(id, caminho, self.recados.0.clone()),
-                None => {}
+                None => {
+                    self.revelando_grande.remove(&id);
+                }
             }
         }
         cx.notify();
@@ -1337,86 +1360,159 @@ impl Projecao {
         let marcada = self.escolhidas.iter().any(|e| e == id);
         // Enquanto a grande não chega, a miniatura grande no lugar (e o aviso embaixo).
         let grande = self.grandes.get(id).cloned().flatten();
-        let carregando = !self.grandes.contains_key(id);
+        let carregando = self.revelando_grande.contains_key(id) || !self.grandes.contains_key(id);
         let imagem = grande.or_else(|| self.miniaturas.get(id).cloned().flatten());
         let alternar = id.to_string();
         // 🎨 A coluna das revelações: só para a foto do site (a do computador vai como está).
         let do_site = matches!(self.itens.get(id).map(|i| &i.fonte), Some(Fonte::Site(_)));
-        let presets: Vec<String> = self
+        // (nome, grupo) de cada predefinição, na ordem da Revelação.
+        let presets: Vec<(String, String)> = self
             .fontes
             .as_ref()
-            .map(|f| f.presets.iter().map(|p| p.name.clone()).collect())
+            .map(|f| {
+                f.presets
+                    .iter()
+                    .map(|p| {
+                        let grupo = match (&p.grupo, p.is_system) {
+                            (Some(g), _) => g.clone(),
+                            (None, true) => "Do sistema".to_string(),
+                            (None, false) => "Salvas pela equipe".to_string(),
+                        };
+                        (p.name.clone(), grupo)
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
         let escolhida = self.revelacoes.get(id).copied();
+        let nome_da_escolhida = match escolhida {
+            Some(i) => presets.get(i).map(|p| p.0.clone()).unwrap_or_default(),
+            None => "A da sessão".to_string(),
+        };
+        let aplicando = self.revelando_grande.contains_key(id);
         let coluna_de_revelacoes = (do_site && !presets.is_empty()).then(|| {
-            let opcao = |chave: String,
+            let linha = |chave: String,
                          nome: String,
                          acesa: bool,
                          preset: Option<usize>,
                          alvo: String,
                          cx: &mut Context<Self>| {
-                let botao = if acesa {
-                    estilo::botao_secundario_pequeno(SharedString::from(chave), cx)
-                } else {
-                    estilo::botao_fantasma_pequeno(SharedString::from(chave), cx)
-                };
-                botao
+                h_flex()
+                    .id(SharedString::from(chave))
                     .w_full()
-                    .justify_start()
-                    .child(nome)
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .py(px(5.))
+                    .rounded(crate::tema::canto(4.))
+                    .cursor_pointer()
+                    .text_sm()
+                    .when(acesa, |l| {
+                        l.bg(cx.theme().primary)
+                            .text_color(cx.theme().primary_foreground)
+                    })
+                    .when(!acesa, |l| l.hover(|l| l.bg(cx.theme().muted)))
+                    .child(
+                        div().w(px(14.)).flex_none().children(
+                            acesa.then(|| Icon::new(Icone::Check).size(px(14.))),
+                        ),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(nome))
                     .on_click(cx.listener(move |tela, _, _, cx| {
                         cx.stop_propagation();
                         tela.trocar_revelacao(vec![alvo.clone()], preset, cx)
                     }))
             };
+            let mut lista = v_flex()
+                .id("projecao-zoom-revelacoes-lista")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .gap(px(1.))
+                .child(linha(
+                    "projecao-revelacao-sessao".into(),
+                    "A da sessão (como o cliente vê)".into(),
+                    escolhida.is_none(),
+                    None,
+                    id.to_string(),
+                    cx,
+                ));
+            let mut grupo_de_antes = String::new();
+            for (i, (nome, grupo)) in presets.iter().enumerate() {
+                if *grupo != grupo_de_antes {
+                    grupo_de_antes = grupo.clone();
+                    lista = lista.child(
+                        div()
+                            .pt(px(10.))
+                            .pb(px(2.))
+                            .px(px(8.))
+                            .text_xs()
+                            .text_color(tema.muted_foreground)
+                            .child(grupo.clone()),
+                    );
+                }
+                lista = lista.child(linha(
+                    format!("projecao-revelacao-{i}"),
+                    nome.clone(),
+                    escolhida == Some(i),
+                    Some(i),
+                    id.to_string(),
+                    cx,
+                ));
+            }
             let todas = self.escolhidas.clone();
+            let quantas = todas.len();
             v_flex()
                 .id("projecao-zoom-revelacoes")
-                .w(px(230.))
+                .w(px(260.))
                 .flex_none()
                 .h_full()
-                .gap(px(6.))
-                .p(px(10.))
+                .gap(px(8.))
+                .p(px(12.))
                 .rounded(crate::tema::canto(8.))
-                .bg(tema.background.opacity(0.9))
+                .bg(tema.background)
                 .text_color(tema.foreground)
                 .on_click(|_, _, cx| cx.stop_propagation())
-                .child(Self::secao("Revelação", cx))
+                .child(Self::secao("Revelação desta foto", cx))
                 .child(
-                    v_flex()
-                        .id("projecao-zoom-revelacoes-lista")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .gap(px(2.))
-                        .child(opcao(
-                            "projecao-revelacao-sessao".into(),
-                            "A da sessão".into(),
-                            escolhida.is_none(),
-                            None,
-                            id.to_string(),
-                            cx,
-                        ))
-                        .children(presets.iter().enumerate().map(|(i, nome)| {
-                            opcao(
-                                format!("projecao-revelacao-{i}"),
-                                nome.clone(),
-                                escolhida == Some(i),
-                                Some(i),
-                                id.to_string(),
-                                cx,
-                            )
+                    div()
+                        .text_xs()
+                        .text_color(tema.muted_foreground)
+                        .child(
+                            "Clique numa predefinição: a foto é revelada de novo com ela, e o vídeo sai assim.",
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap(px(6.))
+                        .px(px(8.))
+                        .py(px(6.))
+                        .rounded(crate::tema::canto(4.))
+                        .bg(tema.muted)
+                        .text_sm()
+                        .child(
+                            Icon::new(if aplicando {
+                                Icone::LoaderCircle
+                            } else {
+                                Icone::CircleCheck
+                            })
+                            .size(px(14.))
+                            .text_color(if aplicando { tema.muted_foreground } else { tema.success }),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().child(if aplicando {
+                            format!("Aplicando \u{201c}{nome_da_escolhida}\u{201d}…")
+                        } else {
+                            format!("Aplicada: {nome_da_escolhida}")
                         })),
                 )
+                .child(lista)
                 .child(estilo::desligado(
                     estilo::botao_contorno_pequeno("projecao-revelacao-todas", cx)
                         .w_full()
-                        .child("Usar em todas do vídeo")
+                        .child(format!("Usar esta nas {quantas} fotos do vídeo"))
                         .on_click(cx.listener(move |tela, _, _, cx| {
                             cx.stop_propagation();
                             tela.trocar_revelacao(todas.clone(), escolhida, cx)
                         })),
-                    self.escolhidas.is_empty(),
+                    quantas < 2,
                 ))
         });
         div()
@@ -1451,7 +1547,7 @@ impl Projecao {
                                     div()
                                         .text_sm()
                                         .text_color(tema.muted_foreground)
-                                        .child("Revelando em tamanho grande…"),
+                                        .child("Revelando…"),
                                 )
                             }),
                     )
@@ -1855,12 +1951,11 @@ impl Projecao {
                 let tirar = id.clone();
                 let ampliar = id.clone();
                 // Com a revelação trocada, a miniatura mostra a foto com ela (a grande, já revelada).
-                let miniatura = self
-                    .revelacoes
-                    .contains_key(id)
-                    .then(|| self.grandes.get(id).cloned().flatten())
-                    .flatten()
-                    .or_else(|| self.miniaturas.get(id).cloned().flatten());
+                let miniatura = (self.revelacoes.contains_key(id)
+                    && self.versao_grande.get(id) == Some(&self.revelacoes.get(id).copied()))
+                .then(|| self.grandes.get(id).cloned().flatten())
+                .flatten()
+                .or_else(|| self.miniaturas.get(id).cloned().flatten());
                 let arrasto = ArrastoDaFoto {
                     id: id.clone(),
                     nome: SharedString::from(nome.clone()),
