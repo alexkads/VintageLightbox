@@ -75,6 +75,23 @@ fi
 diga()  { printf "\n${C}▸ %s${Z}\n" "$*"; }
 ok()    { printf "${V}✅ %s${Z}\n" "$*"; }
 aviso() { printf "${A}⚠️  %s${Z}\n" "$*"; }
+# 🔑 Com que identidade assinar no macOS. Ad-hoc (`-`) muda a cada
+#    compilação, e o Porta-chaves trata cada versão como um app novo: volta a
+#    pedir a senha do chaveiro (cofre do pós-venda, sessão). Com um certificado
+#    Apple Development fixo o requisito designado fica o mesmo em toda versão.
+#    Ordem: VLB_ASSINATURA (hash ou nome), depois o Apple Development do time
+#    pessoal do dono (DA359TLH2S; nunca o da GlobalSYS), e por fim ad-hoc.
+identidade_de_assinatura() {
+  if [ -n "${VLB_ASSINATURA:-}" ]; then echo "$VLB_ASSINATURA"; return; fi
+  security find-identity -v -p codesigning 2>/dev/null \
+    | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "\(Apple Development: .*\)"$/\1 \2/p' \
+    | while read -r hash nome; do
+        if security find-certificate -c "$nome" -p 2>/dev/null \
+             | openssl x509 -noout -subject 2>/dev/null | grep -q "OU *= *DA359TLH2S"; then
+          echo "$hash"; break
+        fi
+      done | head -1 | grep . || echo "-"
+}
 erro()  { printf "${E}❌ %s${Z}\n" "$*" >&2; }
 correr() { if [ "$SECO" -eq 1 ]; then echo "   [seco] $*"; else "$@"; fi; }
 
@@ -539,8 +556,12 @@ PLIST
   #    conferida pelo Gatekeeper. Serve para o app ter uma identidade estável
   #    para o macOS pendurar as permissões (rede, /Volumes, ~/Pictures) — sem
   #    ela cada abertura parece um app diferente.
-  codesign --force --sign - "$APP" >/dev/null 2>&1 \
-    || aviso "não consegui assinar ad-hoc — o app abre, mas o macOS vai repetir os pedidos de permissão."
+  #    Com o certificado Apple Development do dono, a identidade fica fixa
+  #    entre versões e o Porta-chaves para de pedir a senha a cada atualização.
+  ASSINATURA="$(identidade_de_assinatura)"
+  codesign --force --sign "$ASSINATURA" "$APP" >/dev/null 2>&1 \
+    || codesign --force --sign - "$APP" >/dev/null 2>&1 \
+    || aviso "não consegui assinar — o app abre, mas o macOS vai repetir os pedidos de permissão."
   ok "$APP"
 fi
 
