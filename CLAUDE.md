@@ -114,13 +114,14 @@ cargo test -p infrastructure
 cargo test test_name --workspace
 
 # Run the application
-# 🚨 **Sempre com `--release`.** Em `debug` uma miniatura custa 38,45 ms contra
-#    0,67 ms — 57× (medido em 6/set/2026, `medir-miniaturas`, 125 fotos). Um
-#    quadro de 60fps tem 16,7 ms: em `debug` uma miniatura sozinha estoura dois
-#    quadros, e a Revelação, que varre a imagem inteira três vezes por resultado
-#    da GPU, paga isso a cada milímetro de slider. Já foi confundido com "o
-#    framework é lento" duas vezes (docs/STATUS.md).
-cargo run --release -p ui-gpui
+# 🧪 **Para testar, perfil dev** (`make rodar`): o [profile.dev] já otimiza as
+#    dependências (opt-level 3) e os crates de pixel, compila do zero em ~6 min
+#    e recompila em segundos. Release (LTO, codegen-units=1) é só para medir
+#    desempenho, empacotar e publicar (`make rodar-release`, `make medir`):
+#    em debug sem esses ajustes uma miniatura custava 38,45 ms contra 0,67 ms
+#    (57×, 6/set/2026), e número medido fora do release não vale.
+cargo run -p ui-gpui                # testar
+cargo run --release -p ui-gpui      # medir desempenho
 
 # 🔑 Contra a pilha local, pelo script do crate — ele aponta a API (8080) e
 #    o site (8001) juntos e conferem se a API responde antes de compilar. As duas

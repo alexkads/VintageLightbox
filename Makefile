@@ -47,7 +47,7 @@ else
 endif
 
 .DEFAULT_GOAL := ajuda
-.PHONY: ajuda sistema testar carga perfil e2e e2e-ciclo cobertura lint fmt rodar rodar-local medir icones \
+.PHONY: ajuda sistema testar carga perfil e2e e2e-ciclo cobertura lint fmt rodar rodar-release rodar-local medir icones \
         web biblioteca faxina
 
 # 🚨 **A ajuda tem duas implementacoes, e nao e frescura.** No Windows o `make`
@@ -123,17 +123,24 @@ lint: ## fmt + clippy, como no CI
 fmt: ## Formata tudo
 	cargo fmt --all
 
-# 🚨 `--release` nao e opcional, e vale para **todos** os alvos daqui de baixo —
-#    o app e os binarios de medicao. Em `debug` uma miniatura custa 38,45 ms
-#    contra 0,67 ms — 57x (medido em 6/set/2026). Um quadro de 60fps tem
-#    16,7 ms: em debug uma miniatura sozinha estoura dois quadros, e isso ja foi
-#    confundido com "o framework e lento" duas vezes (docs/STATUS.md).
+# 🧪 **Para testar, o app abre no perfil dev** (`make rodar`). O dev deste
+#    repositorio ja e rapido onde importa: as dependencias em opt-level 3 e os
+#    crates de pixel (ui-gpui, revelacao-core, infrastructure, foto-codec) com
+#    otimizacao propria, veja o [profile.dev] do Cargo.toml. Compila do zero em
+#    ~6 min e recompila em segundos; em release (LTO, codegen-units=1) testar
+#    custava horas (15/dez/2026).
 #
-#    Na **regua** o motivo e outro, e mais grave: um numero medido em debug nao
-#    mede este codigo, mede o que o compilador deixou de fazer. Ele entra no
-#    STATUS como se fosse desempenho do app, e a comparacao seguinte — feita em
-#    release, como manda — parece uma melhora de 57x que ninguem escreveu.
-rodar: ## Abre o app em release, contra PRODUCAO
+# 🚨 **Para medir, release nao e opcional** (`make rodar-release`, `make medir`).
+#    Em debug sem esses ajustes uma miniatura custava 38,45 ms contra 0,67 ms
+#    (57x, 6/set/2026), e um numero medido fora do release nao mede este codigo:
+#    mede o que o compilador deixou de fazer. Ele entraria no STATUS como
+#    desempenho do app, e a comparacao seguinte pareceria uma melhora que
+#    ninguem escreveu.
+rodar: ## Abre o app no perfil dev, contra PRODUCAO (para testar)
+	@./scripts/faxina-se-preciso.sh
+	cargo run -p ui-gpui
+
+rodar-release: ## Abre o app em release, contra PRODUCAO (para medir ou demonstrar desempenho)
 	@./scripts/faxina-se-preciso.sh
 	cargo run --release -p ui-gpui
 

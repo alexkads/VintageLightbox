@@ -427,7 +427,7 @@ cd /Users/alexkads/Projects/RecordarFotos/recordarfotos-e-commerce
 docker compose -f docker-compose.dev.yml up -d
 
 cd /Users/alexkads/Projects/RecordarFotos/VintageLightbox-Rust
-VLB_POS_VENDA_URL=http://localhost:8080 VLB_SITE_URL=http://localhost:8001 cargo run --release -p ui-gpui
+VLB_POS_VENDA_URL=http://localhost:8080 VLB_SITE_URL=http://localhost:8001 cargo run -p ui-gpui
 ```
 
 Se a pilha já estiver ativa, basta executar o app diretamente:
@@ -435,7 +435,7 @@ Se a pilha já estiver ativa, basta executar o app diretamente:
 ```bash
 VLB_POS_VENDA_URL=http://localhost:8080 \
 VLB_SITE_URL=http://localhost:8001 \
-cargo run --release -p ui-gpui
+cargo run -p ui-gpui
 ```
 
 A API local responde em `http://localhost:8080` e o site em
@@ -448,8 +448,9 @@ Para desenvolvimento iterativo, o script equivalente em debug é:
 ./crates/ui-gpui/rodar-local.sh
 ```
 
-🚨 `--release` não é opcional para medir desempenho: debug é 57× mais lento por
-miniatura.
+🧪 Para testar, perfil dev (como acima): o `[profile.dev]` já otimiza as
+dependências e os crates de pixel, e recompila em segundos. 🚨 Para **medir
+desempenho**, `--release` não é opcional (`make rodar-release`, `make medir`).
 
 ## 🤝 Contribuindo
 
