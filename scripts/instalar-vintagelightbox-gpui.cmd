@@ -411,7 +411,14 @@ if (-not $env:CARGO_BUILD_JOBS) {
 #    travado pelo antivirus, derruba a segunda tentativa tambem) e com uma
 #    compilacao de cada vez, que e o que sobra quando falta memoria.
 $verbo = if ($SoConferir) { "check" } else { "build" }
-$compilar = { cargo "+$Toolchain" $verbo --profile instalador --manifest-path (Join-Path $Fonte "Cargo.toml") -p ui-gpui --bin ui-gpui --target $Alvo }
+# 📋 **O cargo diz o que usou** (#103): com `--message-format=json-render-diagnostics`
+#    ele escreve no stdout uma linha `compiler-artifact` por unidade, inclusive
+#    as que ja estavam prontas, e o progresso e os erros seguem no stderr, na
+#    tela. A lista vai para um arquivo ao lado do cache; a faxina le dela. A
+#    nova tentativa sobrescreve o arquivo.
+$listaApp = Join-Path $env:CARGO_TARGET_DIR "artefatos-app.json"
+$listaCli = Join-Path $env:CARGO_TARGET_DIR "artefatos-cli.json"
+$compilar = { cargo "+$Toolchain" $verbo --profile instalador --manifest-path (Join-Path $Fonte "Cargo.toml") -p ui-gpui --bin ui-gpui --target $Alvo --message-format=json-render-diagnostics | Set-Content -LiteralPath $listaApp -Encoding UTF8 }
 try {
     Correr $compilar
 } catch {
@@ -459,7 +466,7 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $binario)) {
     throw "a compilacao falhou, ou nao deixou $binario"
 }
 $cli = Join-Path $env:CARGO_TARGET_DIR "$Alvo\instalador\vlb.exe"
-Correr { cargo "+$Toolchain" build --profile instalador --manifest-path (Join-Path $Fonte "Cargo.toml") -p vlb-controle --bin vlb --target $Alvo }
+Correr { cargo "+$Toolchain" build --profile instalador --manifest-path (Join-Path $Fonte "Cargo.toml") -p vlb-controle --bin vlb --target $Alvo --message-format=json-render-diagnostics | Set-Content -LiteralPath $listaCli -Encoding UTF8 }
 if (-not (Test-Path $cli)) { throw "a compilacao nao deixou a CLI $cli" }
 
 # -- A Projecao vintage (#99): o motor a parte, que nao segura o app ----------
@@ -479,7 +486,8 @@ if (-not $Seco -and (Test-Path (Join-Path $Fonte "crates\projetor\Cargo.toml")))
         $antesDoAlvo = $env:CARGO_TARGET_DIR
         $env:CARGO_TARGET_DIR = $alvoDoProjetor
         try {
-            Correr { cargo "+$Toolchain" build --release --manifest-path (Join-Path $Fonte "crates\projetor\Cargo.toml") --bin vintagelightbox-projetor --target $Alvo }
+            $listaProjetor = Join-Path $alvoDoProjetor "artefatos-projetor.json"
+            Correr { cargo "+$Toolchain" build --release --manifest-path (Join-Path $Fonte "crates\projetor\Cargo.toml") --bin vintagelightbox-projetor --target $Alvo --message-format=json-render-diagnostics | Set-Content -LiteralPath $listaProjetor -Encoding UTF8 }
         } finally {
             $env:CARGO_TARGET_DIR = $antesDoAlvo
         }
@@ -534,31 +542,77 @@ Ok "o app novo responde a versao $("$resposta".Trim())"
 
 # ── Faxina do cache ──────────────────────────────────────────────────────────
 # 🚨 **O cache crescia a cada atualizacao** (Mac do dono, 11/out/2026: 22 GiB
-#    em `deps`, 47 copias de cada crate da casa). A versao entra no nome do
-#    arquivo que o cargo gera (`libui_gpui-<hash>.rlib`), entao cada versao nova
-#    deixa um jogo inteiro ao lado do anterior, e o cargo nunca apaga o velho.
+#    em `deps`, 47 copias de cada crate da casa). O hash no nome do arquivo
+#    (`libui_gpui-<hash>.rlib`) muda a cada versao, e o cargo nunca apaga o velho.
 #
-# 🔑 **So os crates da pasta `crates/`, e ficam os dois jogos mais novos** — o
-#    desta compilacao e o anterior. As dependencias de fora (gpui, wgpu,
-#    LibRaw) ficam como estao: sao elas o cache que poupa a compilacao longa.
-#    So depois de o app novo provar que abre, e uma faxina que falha nao
-#    derruba a instalacao.
-$deps = Join-Path $env:CARGO_TARGET_DIR "$Alvo\instalador\deps"
-try {
-    if ((Test-Path $deps) -and (Test-Path (Join-Path $Fonte "crates"))) {
-        $locais = @(Get-ChildItem (Join-Path $Fonte "crates") -Directory | ForEach-Object { $_.Name -replace '-', '_' })
-        $velhos = @(Get-ChildItem $deps -File |
-            Where-Object { $_.Name -match '^(lib)?(.+?)-[0-9a-f]{16}(\..*)?$' -and $locais -contains $Matches[2] } |
-            Group-Object { $_.Name -replace '-[0-9a-f]{16}', '' } |
-            ForEach-Object { $_.Group | Sort-Object LastWriteTime -Descending | Select-Object -Skip 2 })
-        if ($velhos.Count -gt 0) {
-            $gib = [math]::Round((($velhos | Measure-Object Length -Sum).Sum) / 1GB, 1)
-            $velhos | Remove-Item -Force -ErrorAction SilentlyContinue
-            Ok "cache enxuto: $($velhos.Count) arquivos de versoes antigas apagados ($gib GiB)"
+# 🚨 **A primeira faxina so olhava os crates da casa, e pelo nome da pasta**
+#    (#103; balcao de Gramado, 20/12/2026: 13 GiB no cache, 20 copias de
+#    `hashbrown` e de `vlb_controle`, cuja pasta e `controle-local`).
+#
+# 🔑 **Sai o que esta compilacao nao usou, pela lista do proprio cargo.** "As
+#    duas mais novas de cada crate" nao serve: varias versoes da mesma crate
+#    convivem no build (hashbrown 0.14 e 0.15), e a regra apagaria o que esta
+#    em uso. So o hash do binario fica fora da lista (o `filenames` dele aponta
+#    para o arquivo copiado para fora de `deps`), por isso os crates da casa,
+#    pelo nome do pacote, guardam tambem os dois jogos mais novos.
+#    Com `--target`, o cache tem duas pastas de perfil: `<alvo>\instalador` e
+#    `instalador` (proc-macros e build scripts, que rodam no hospedeiro).
+#
+# 🛟 So depois de o app novo provar que abre, so com listas de compilacoes que
+#    terminaram bem, e uma faxina que falha nao derruba a instalacao.
+function Enxugar-Cache([string[]]$Perfis, [string[]]$Listas) {
+    foreach ($lista in $Listas) {
+        if (-not (Test-Path -LiteralPath $lista)) { return }
+        if (-not (Select-String -LiteralPath $lista -SimpleMatch '"reason":"build-finished","success":true' -Quiet)) { return }
+    }
+    $usados = @{}
+    foreach ($lista in $Listas) {
+        foreach ($linha in (Get-Content -LiteralPath $lista)) {
+            if ($linha -notmatch '"reason":"(compiler-artifact|build-script-executed)"') { continue }
+            foreach ($m in [regex]::Matches($linha, '-([0-9a-f]{16})')) { $usados[$m.Groups[1].Value] = $true }
         }
     }
+    if ($usados.Count -eq 0) { return }
+    $casa = @{}
+    foreach ($pastaDoCrate in (Get-ChildItem (Join-Path $Fonte "crates") -Directory -ErrorAction SilentlyContinue)) {
+        $casa[($pastaDoCrate.Name -replace '-', '_')] = $true
+        $manifesto = Join-Path $pastaDoCrate.FullName "Cargo.toml"
+        if (-not (Test-Path -LiteralPath $manifesto)) { continue }
+        $pacote = Select-String -LiteralPath $manifesto -Pattern '^name *= *"(.*)"' | Select-Object -First 1
+        if ($pacote) { $casa[($pacote.Matches[0].Groups[1].Value -replace '-', '_')] = $true }
+    }
+    $apagados = 0
+    foreach ($perfil in $Perfis) {
+        foreach ($sub in @("deps", "build", ".fingerprint")) {
+            $pasta = Join-Path $perfil $sub
+            if (-not (Test-Path -LiteralPath $pasta)) { continue }
+            $visto = @{}
+            foreach ($item in (Get-ChildItem -LiteralPath $pasta -Force | Sort-Object LastWriteTime -Descending)) {
+                $m = [regex]::Match($item.Name, '-([0-9a-f]{16})')
+                if (-not $m.Success) { continue }
+                if ($usados.ContainsKey($m.Groups[1].Value)) { continue }
+                $crate = $item.Name.Substring(0, $m.Index)
+                if ($sub -eq "deps") { $crate = $crate -replace '^lib', '' }
+                $crate = $crate -replace '-', '_'
+                if ($casa.ContainsKey($crate)) {
+                    $jogo = $item.Name.Remove($m.Index, $m.Length)
+                    $visto[$jogo] = 1 + [int]$visto[$jogo]
+                    if ($visto[$jogo] -le 2) { continue }
+                }
+                Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction SilentlyContinue
+                $apagados++
+            }
+        }
+    }
+    if ($apagados -gt 0) { Ok "cache enxuto: $apagados itens de compilacoes antigas apagados" }
+}
+try {
+    Enxugar-Cache @((Join-Path $env:CARGO_TARGET_DIR "$Alvo\instalador"), (Join-Path $env:CARGO_TARGET_DIR "instalador")) @($listaApp, $listaCli)
+    if ($projetor) {
+        Enxugar-Cache @((Join-Path $alvoDoProjetor "$Alvo\release"), (Join-Path $alvoDoProjetor "release")) @($listaProjetor)
+    }
 } catch {
-    Aviso "nao deu para enxugar o cache em $deps (segue a instalacao): $_"
+    Aviso "nao deu para enxugar o cache (segue a instalacao): $_"
 }
 
 # ── Instalar ─────────────────────────────────────────────────────────────────
@@ -1251,12 +1305,29 @@ if [ -z "${CARGO_BUILD_JOBS:-}" ]; then
   esac
 fi
 
+# 📋 **O cargo diz o que usou** (#103). Com `--message-format=json-render-diagnostics`
+#    ele escreve no stdout uma linha `compiler-artifact` por unidade da
+#    compilação, inclusive as que já estavam prontas (`"fresh":true`), e a tela
+#    segue igual: o progresso e os erros continuam no stderr, já formatados. A
+#    lista vai para um arquivo ao lado do cache, e é ela que a faxina lê.
+#    Uso: compilar_listando <arquivo.json> cargo build …
+compilar_listando() {
+  LISTA="$1"
+  shift
+  if [ "$SECO" -eq 1 ]; then
+    echo "   [seco] $* --message-format=json-render-diagnostics"
+    return 0
+  fi
+  mkdir -p "$(dirname "$LISTA")"
+  "$@" --message-format=json-render-diagnostics > "$LISTA"
+}
+
 # O código de saída do cargo chega a quem chamou (o despachante e os testes o
 # conferem).
 # shellcheck disable=SC2086
 # `--profile instalador`: thin LTO e 16 unidades (ver o `Cargo.toml`) — a
 # compilação na máquina do balcão, e não o pacote distribuído.
-if correr cargo build --profile instalador --manifest-path "$FONTE/Cargo.toml" -p ui-gpui --bin ui-gpui $RECURSOS; then
+if compilar_listando "$CARGO_TARGET_DIR/artefatos-app.json" cargo build --profile instalador --manifest-path "$FONTE/Cargo.toml" -p ui-gpui --bin ui-gpui $RECURSOS; then
   :
 else
   CODIGO=$?
@@ -1272,7 +1343,7 @@ if [ "$SECO" -eq 0 ] && [ ! -x "$BINARIO" ]; then
   erro "a compilação terminou mas não há binário em $BINARIO"
   exit 1
 fi
-if ! correr cargo build --profile instalador --manifest-path "$FONTE/Cargo.toml" -p vlb-controle --bin vlb; then
+if ! compilar_listando "$CARGO_TARGET_DIR/artefatos-cli.json" cargo build --profile instalador --manifest-path "$FONTE/Cargo.toml" -p vlb-controle --bin vlb; then
   erro "a compilação da CLI falhou; o app instalado continua como estava"
   exit 1
 fi
@@ -1300,7 +1371,8 @@ if [ "$SECO" -eq 0 ] && [ -f "$FONTE/crates/projetor/Cargo.toml" ]; then
     fi
   fi
   # shellcheck disable=SC2086
-  if CARGO_TARGET_DIR="$CASA/target-projetor" cargo $COMPILADOR_DO_PROJETOR build --release \
+  if compilar_listando "$CASA/target-projetor/artefatos-projetor.json" \
+      env CARGO_TARGET_DIR="$CASA/target-projetor" cargo $COMPILADOR_DO_PROJETOR build --release \
       --manifest-path "$FONTE/crates/projetor/Cargo.toml" --bin vintagelightbox-projetor; then
     CANDIDATO="$CASA/target-projetor/release/vintagelightbox-projetor"
     if [ -x "$CANDIDATO" ] && "$CANDIDATO" --versao >/dev/null 2>&1; then
@@ -1330,37 +1402,85 @@ fi
 
 # ── Faxina do cache ───────────────────────────────────────────────────────────
 # 🚨 **O cache crescia a cada atualização** (Mac do dono, 11/out/2026: 22 GiB em
-#    `target-gpui/instalador/deps`, 47 cópias de cada crate da casa). A
-#    versão entra no nome do arquivo que o cargo gera (`libui_gpui-<hash>.rlib`),
-#    então cada versão nova deixa um jogo inteiro ao lado do anterior, e o cargo
-#    nunca apaga o velho.
+#    `target-gpui/instalador/deps`, 47 cópias de cada crate da casa). O hash
+#    no nome do arquivo (`libui_gpui-<hash>.rlib`) muda a cada versão, então
+#    cada compilação deixa um jogo novo ao lado do anterior, e o cargo nunca
+#    apaga o velho.
 #
-# 🔑 **Só os crates da pasta `crates/`, e ficam os dois jogos mais novos** — o
-#    desta compilação e o anterior. As dependências de fora (gpui, wgpu, LibRaw)
-#    não mudam de versão a cada lançamento e ficam como estão: são elas o
-#    cache que poupa os 15 a 40 minutos. Só depois de o app novo provar que
-#    abre, e uma faxina que falha não derruba a instalação.
-DEPS="$CARGO_TARGET_DIR/instalador/deps"
-if [ "$SECO" -eq 0 ] && [ -d "$DEPS" ] && [ -d "$FONTE/crates" ]; then
-  LOCAIS=""
-  for LOCAL in "$FONTE"/crates/*/; do
-    LOCAIS="$LOCAIS $(basename "$LOCAL" | tr '-' '_')"
+# 🚨 **A primeira faxina (11/out) só olhava os crates da casa, e pelo nome da
+#    pasta** (#103). No balcão de Gramado, em 20/12/2026: 13 GiB em
+#    `target-gpui/instalador`, 11,5 deles em `deps`; 20 cópias de `hashbrown`
+#    e de `vlb_controle` (a pasta `controle-local` tem o pacote `vlb-controle`,
+#    e o nome da pasta nunca casava); só a atualização de 07/12, que trouxe
+#    gpui e wgpu novos, somou 3,1 GiB que ninguém mais lê.
+#
+# 🔑 **Sai o que esta compilação não usou, pela lista do próprio cargo**
+#    (`compilar_listando`). Não dá para guardar "as duas mais novas de cada
+#    crate": várias versões da mesma crate convivem no mesmo build (hashbrown
+#    0.14 e 0.15, por exemplo), e a regra apagaria o que está em uso, com
+#    recompilação a cada versão. Todo hash de `deps`, `build` e `.fingerprint`
+#    em uso aparece na lista, menos o do binário, cujo `filenames` aponta para o
+#    arquivo copiado para fora de `deps`. Por isso os crates da casa (pelo nome
+#    do pacote) guardam também os dois jogos mais novos fora da lista: o
+#    binário desta versão e o da anterior.
+#
+# 🛟 Só depois de o app novo provar que abre, só com as listas de compilações
+#    que terminaram bem (`build-finished` com `success`), e uma faxina que falha
+#    não derruba a instalação. As dependências usadas ficam: são elas o cache
+#    que poupa os 15 a 40 minutos.
+#    Uso: enxugar_cache <pasta do perfil> <lista.json>…
+enxugar_cache() {
+  PERFIL_DO_CACHE="$1"
+  shift
+  [ -d "$PERFIL_DO_CACHE" ] || return 0
+  for LISTA in "$@"; do
+    grep -q '"reason":"build-finished","success":true' "$LISTA" 2>/dev/null || return 0
   done
-  VELHOS="$( (cd "$DEPS" && ls -t) 2>/dev/null | awk -v locais="$LOCAIS" '
-    BEGIN {
-      n = split(locais, lista, " "); for (i = 1; i <= n; i++) local[lista[i]] = 1
-      hash = "-"; for (i = 0; i < 16; i++) hash = hash "[0-9a-f]"
-    }
-    {
-      if (!match($0, hash)) next
-      crate = substr($0, 1, RSTART - 1); sub(/^lib/, "", crate)
-      if (!(crate in local)) next
-      jogo = substr($0, 1, RSTART - 1) substr($0, RSTART + RLENGTH)
-      if (++visto[jogo] > 2) print
-    }')" || VELHOS=""
-  if [ -n "$VELHOS" ]; then
-    printf '%s\n' "$VELHOS" | while IFS= read -r VELHO; do rm -rf "${DEPS:?}/$VELHO"; done || true
-    ok "cache enxuto: $(printf '%s\n' "$VELHOS" | wc -l | tr -d ' ') arquivos de versões antigas apagados ($(du -sh "$CARGO_TARGET_DIR" 2>/dev/null | cut -f1 || true) agora)"
+  USADOS="$(grep -hE '"reason":"(compiler-artifact|build-script-executed)"' "$@" | grep -oE -- '-[0-9a-f]{16}' | sort -u | tr '\n' ' ')"
+  [ -n "$USADOS" ] || return 0
+  LOCAIS=""
+  for MANIFESTO in "$FONTE"/crates/*/Cargo.toml; do
+    [ -f "$MANIFESTO" ] || continue
+    PASTA_DO_CRATE="$(dirname "$MANIFESTO")"
+    PACOTE="$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$MANIFESTO" | head -1)"
+    LOCAIS="$LOCAIS $(basename "$PASTA_DO_CRATE" | tr '-' '_') $(printf '%s' "$PACOTE" | tr '-' '_')"
+  done
+  APAGADOS=0
+  for SUB in deps build .fingerprint; do
+    [ -d "$PERFIL_DO_CACHE/$SUB" ] || continue
+    VELHOS="$( (cd "$PERFIL_DO_CACHE/$SUB" && ls -At) 2>/dev/null | awk -v usados="$USADOS" -v locais="$LOCAIS" -v pasta="$SUB" '
+      BEGIN {
+        n = split(usados, lista, " "); for (i = 1; i <= n; i++) usado[substr(lista[i], 2)] = 1
+        n = split(locais, lista, " "); for (i = 1; i <= n; i++) if (lista[i] != "") casa[lista[i]] = 1
+        hash = "-"; for (i = 0; i < 16; i++) hash = hash "[0-9a-f]"
+      }
+      {
+        if (!match($0, hash)) next
+        h = substr($0, RSTART + 1, 16)
+        if (h in usado) next
+        crate = substr($0, 1, RSTART - 1)
+        if (pasta == "deps") sub(/^lib/, "", crate)
+        gsub(/-/, "_", crate)
+        if (crate in casa) {
+          jogo = substr($0, 1, RSTART - 1) substr($0, RSTART + RLENGTH)
+          if (++visto[jogo] <= 2) next
+        }
+        print
+      }')" || VELHOS=""
+    [ -n "$VELHOS" ] || continue
+    printf '%s\n' "$VELHOS" | while IFS= read -r VELHO; do
+      [ -n "$VELHO" ] && rm -rf "${PERFIL_DO_CACHE:?}/$SUB/$VELHO"
+    done || true
+    APAGADOS=$((APAGADOS + $(printf '%s\n' "$VELHOS" | wc -l)))
+  done
+  if [ "$APAGADOS" -gt 0 ]; then
+    ok "cache enxuto: $APAGADOS itens de compilações antigas apagados ($(du -sh "$(dirname "$PERFIL_DO_CACHE")" 2>/dev/null | cut -f1 || true) agora em $(basename "$(dirname "$PERFIL_DO_CACHE")"))"
+  fi
+}
+if [ "$SECO" -eq 0 ]; then
+  enxugar_cache "$CARGO_TARGET_DIR/instalador" "$CARGO_TARGET_DIR/artefatos-app.json" "$CARGO_TARGET_DIR/artefatos-cli.json" || true
+  if [ -n "$PROJETOR" ]; then
+    enxugar_cache "$CASA/target-projetor/release" "$CASA/target-projetor/artefatos-projetor.json" || true
   fi
 fi
 
