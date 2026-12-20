@@ -111,6 +111,7 @@ exit "${TEST_CURL_EXIT:-0}"
 ''')
         self.mock("cargo", '''
 printf '%s\\n' "$*" >> "$TEST_LOG"
+todos=" $* "
 [ "${TEST_BUILD_EXIT:-0}" -eq 0 ] || exit "$TEST_BUILD_EXIT"
 bin=""; manifesto=""; perfil=release
 while [ "$#" -gt 0 ]; do
@@ -130,6 +131,16 @@ mkdir -p "$CARGO_TARGET_DIR/$perfil"
 printf '#!/bin/sh\\nif [ "$1" = "--versao" ]; then [ "${TEST_VERSAO_EXIT:-0}" -eq 0 ] || exit "$TEST_VERSAO_EXIT"; echo 9.9.9; fi\\nexit 0\\n' > "$CARGO_TARGET_DIR/$perfil/$bin"
 chmod +x "$CARGO_TARGET_DIR/$perfil/$bin"
 [ -f "$fonte/Cargo.lock" ] || echo '# lock local' > "$fonte/Cargo.lock"
+# A lista do que a compilação usou (#103), como o cargo a escreve com
+# `--message-format=json-render-diagnostics`: uma linha por hash de
+# TEST_USADOS e o `build-finished` no fim (TEST_SEM_FIM=1 o tira).
+case "$todos" in
+  *" --message-format=json-render-diagnostics "*)
+    for h in ${TEST_USADOS:-}; do
+      printf '{"reason":"compiler-artifact","filenames":["/alvo/deps/libdep-%s.rlib"],"fresh":true}\\n' "$h"
+    done
+    [ "${TEST_SEM_FIM:-0}" = 1 ] || printf '{"reason":"build-finished","success":true}\\n' ;;
+esac
 ''')
         self.files = {
             "Cargo.toml": '[workspace.package]\nversion = "0.1.8"\n',
@@ -233,28 +244,98 @@ class CasosDoInstalador:
         self.assertIn("-p vlb-controle --bin vlb", linha)
         self.assertTrue((self.app_mac() / "Contents/MacOS/vlb").exists())
 
+    def cache(self, sub="deps"):
+        pasta = self.casa / f"target-{self.app}/instalador/{sub}"
+        pasta.mkdir(parents=True, exist_ok=True)
+        return pasta
+
+    def criar(self, pasta, nome, idade, diretorio=False):
+        """Um item do cache com a data `1700000000 + idade` (maior = mais novo)."""
+        caminho = pasta / nome
+        if diretorio:
+            caminho.mkdir()
+            (caminho / "out").write_text("x")
+        else:
+            caminho.write_text("x")
+        os.utime(caminho, (1700000000 + idade, 1700000000 + idade))
+
     def test_faxina_do_cache_apaga_versoes_antigas_dos_crates_da_casa(self):
         """🚨 Mac do dono, 11/out/2026: 22 GiB em `deps`, 47 cópias de cada crate
-        da casa — cada versão deixa um jogo novo e o cargo não apaga o velho."""
-        deps = self.casa / f"target-{self.app}/instalador/deps"
-        deps.mkdir(parents=True)
+        da casa — cada versão deixa um jogo novo e o cargo não apaga o velho.
+        O binário da casa não aparece na lista do cargo: ficam os dois mais novos."""
+        deps = self.cache()
         casa = self.info["crate"].replace("-", "_")
         nomes = {}
+
+        def fora(i):
+            return f"{0xd0 + i:016x}"
         for i in range(4):
             h = f"{i:016x}"
-            nomes[i] = [f"lib{casa}-{h}.rlib", f"lib{casa}-{h}.rmeta", f"{casa}-{h}", f"libgpui-{h}.rlib"]
+            nomes[i] = [f"lib{casa}-{h}.rlib", f"lib{casa}-{h}.rmeta", f"{casa}-{h}", f"libgpui-{fora(i)}.rlib"]
             for nome in nomes[i]:
-                (deps / nome).write_text("x")
-                os.utime(deps / nome, (1700000000 + i * 1000, 1700000000 + i * 1000))
+                self.criar(deps, nome, i * 1000)
+        # Só o gpui do jogo 3 foi usado por esta compilação.
+        self.env["TEST_USADOS"] = fora(3)
         result = self.run_installer()
         self.assertEqual(result.returncode, 0, result.stdout)
         ficaram = {p.name for p in deps.iterdir()}
-        # Os dois jogos mais novos da casa ficam; os de fora, todos.
         for i in (2, 3):
-            self.assertLessEqual(set(nomes[i]), ficaram, result.stdout)
+            self.assertLessEqual(set(nomes[i]) - {f"libgpui-{fora(i)}.rlib"}, ficaram, result.stdout)
+        self.assertIn(f"libgpui-{fora(3)}.rlib", ficaram)
+        for i in (0, 1, 2):
+            self.assertNotIn(f"libgpui-{fora(i)}.rlib", ficaram, result.stdout)
         for i in (0, 1):
-            self.assertEqual(ficaram & set(nomes[i]), {f"libgpui-{i:016x}.rlib"}, result.stdout)
-        self.assertIn("cache enxuto: 6 arquivos", result.stdout)
+            self.assertEqual(ficaram & set(nomes[i]), set(), result.stdout)
+        self.assertIn("cache enxuto: 9 itens", result.stdout)
+
+    def test_faxina_apaga_dependencia_de_fora_que_esta_compilacao_nao_usou(self):
+        """🚨 #103, balcão de Gramado (20/12/2026): 20 cópias de `hashbrown` e
+        3,1 GiB só da atualização de 07/12. Duas versões da mesma crate
+        convivem no build: fica o que a lista do cargo diz, não o mais novo."""
+        deps, build, carimbos = self.cache("deps"), self.cache("build"), self.cache(".fingerprint")
+        usado_velho, usado_novo, sobra = "a" * 16, "b" * 16, "c" * 16
+        for h, idade in ((usado_velho, 0), (usado_novo, 1000), (sobra, 2000)):
+            for nome in (f"libhashbrown-{h}.rlib", f"libhashbrown-{h}.rmeta", f"hashbrown-{h}.d"):
+                self.criar(deps, nome, idade)
+            self.criar(build, f"libc-{h}", idade, diretorio=True)
+            self.criar(carimbos, f"hashbrown-{h}", idade, diretorio=True)
+        self.criar(deps, "sem-hash.txt", 0)
+        self.env["TEST_USADOS"] = f"{usado_velho} {usado_novo}"
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        for pasta in (deps, build, carimbos):
+            nomes = " ".join(p.name for p in pasta.iterdir())
+            self.assertIn(usado_velho, nomes, result.stdout)
+            self.assertIn(usado_novo, nomes, result.stdout)
+            self.assertNotIn(sobra, nomes, result.stdout)
+        self.assertTrue((deps / "sem-hash.txt").exists())
+        self.assertIn("cache enxuto: 5 itens", result.stdout)
+
+    def test_faxina_reconhece_o_crate_da_casa_pelo_nome_do_pacote(self):
+        """🚨 #103: a pasta `crates/controle-local` tem o pacote `vlb-controle`,
+        e pelo nome da pasta as cópias do `libvlb_controle` nunca saíam."""
+        self.files["crates/controle-local/Cargo.toml"] = '[package]\nname = "vlb-controle"\n'
+        self.archive_files()
+        deps = self.cache()
+        for i in range(4):
+            self.criar(deps, f"vlb_controle-{i:016x}", i * 1000)
+        self.env["TEST_USADOS"] = "f" * 16
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual({p.name for p in deps.iterdir()},
+                         {f"vlb_controle-{i:016x}" for i in (2, 3)}, result.stdout)
+
+    def test_faxina_sem_build_finished_nao_apaga_nada(self):
+        """Lista de uma compilação que não terminou bem não decide nada."""
+        deps = self.cache()
+        for i in range(4):
+            self.criar(deps, f"libgpui-{i:016x}.rlib", i * 1000)
+        self.env["TEST_USADOS"] = "f" * 16
+        self.env["TEST_SEM_FIM"] = "1"
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(len(list(deps.iterdir())), 4)
+        self.assertNotIn("cache enxuto", result.stdout)
 
     def test_build_falha_nao_faz_faxina(self):
         deps = self.casa / f"target-{self.app}/instalador/deps"
