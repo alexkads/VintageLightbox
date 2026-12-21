@@ -350,6 +350,18 @@ pub fn rotulo_de_como_conheceu(valor: &str) -> String {
         .unwrap_or_else(|| valor.to_string())
 }
 
+/// 📣 O texto da coluna "Como conheceu" da lista de sessões: o rótulo da lista
+/// fixa e, em "Outro", o que o operador digitou no lugar dele. `None` quando
+/// ninguém respondeu.
+pub fn texto_de_como_conheceu(valor: Option<&str>, detalhe: Option<&str>) -> Option<String> {
+    let valor = valor.map(str::trim).filter(|v| !v.is_empty())?;
+    let detalhe = detalhe.map(str::trim).filter(|d| !d.is_empty());
+    match (valor, detalhe) {
+        ("outro", Some(d)) => Some(d.to_string()),
+        _ => Some(rotulo_de_como_conheceu(valor)),
+    }
+}
+
 pub fn eh_como_conheceu(valor: &str) -> bool {
     COMO_CONHECEU.iter().any(|(v, _)| *v == valor)
 }
@@ -408,6 +420,33 @@ pub fn consulta(pares: &[(&str, Option<String>)]) -> String {
 mod testes {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn texto_da_coluna_como_conheceu() {
+        assert_eq!(
+            texto_de_como_conheceu(Some("instagram"), None).as_deref(),
+            Some("Instagram")
+        );
+        assert_eq!(
+            texto_de_como_conheceu(Some("indicacao"), Some("ignorado")).as_deref(),
+            Some("Indicação de amigo")
+        );
+        assert_eq!(
+            texto_de_como_conheceu(Some("outro"), Some(" Rádio ")).as_deref(),
+            Some("Rádio")
+        );
+        assert_eq!(
+            texto_de_como_conheceu(Some("outro"), Some("  ")).as_deref(),
+            Some("Outro")
+        );
+        // Valor novo da API aparece cru, em vez de sumir.
+        assert_eq!(
+            texto_de_como_conheceu(Some("radio"), None).as_deref(),
+            Some("radio")
+        );
+        assert_eq!(texto_de_como_conheceu(None, Some("x")), None);
+        assert_eq!(texto_de_como_conheceu(Some(""), None), None);
+    }
 
     #[test]
     fn agendamento_cancelado_some_e_a_data_sai_no_fuso_do_estudio() {

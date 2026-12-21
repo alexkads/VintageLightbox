@@ -103,6 +103,7 @@ fn sessao(id: &str, titulo: &str, fotos: u32) -> SessaoFotografica {
         fotolivro: None,
         sem_estudio: false,
         local: LocalDaSessao::Estudio,
+        como_conheceu: None,
     }
 }
 

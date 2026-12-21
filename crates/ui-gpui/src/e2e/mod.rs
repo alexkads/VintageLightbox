@@ -264,8 +264,15 @@ fn site_de_mentira(ajustar: impl FnOnce(&mut PublicadorDeMentira)) -> Arc<Public
             foto: Some("https://r2/studios/centro.jpg".into()),
         }],
         galerias: std::sync::Mutex::new(vec![
-            galeria_do_painel(GALERIA, "Ensaio da Ana", Some("ana@exemplo.com")),
-            galeria_do_painel("g2", "Casamento do João", None),
+            GaleriaDoPainel {
+                como_conheceu: Some("instagram".into()),
+                ..galeria_do_painel(GALERIA, "Ensaio da Ana", Some("ana@exemplo.com"))
+            },
+            GaleriaDoPainel {
+                como_conheceu: Some("outro".into()),
+                como_conheceu_detalhe: Some("Rádio".into()),
+                ..galeria_do_painel("g2", "Casamento do João", None)
+            },
         ]),
         fotos_da_sessao: std::sync::Mutex::new(fotos_do_site()),
         bruto: std::sync::Mutex::new(Some(PublicadorDeMentira::jpeg(640))),

@@ -573,6 +573,25 @@ fn as_duas_primeiras_colunas_ficam_congeladas_na_rolagem_horizontal(cx: &mut Tes
         antes_l.left() >= antes_g.right(),
         "a Situação vem depois da Galeria"
     );
+    // 📣 "Como conheceu" logo à direita da Situação, com o rótulo da lista
+    // fixa (dono, 21/dez/2026).
+    let como = medir(
+        &mut visual,
+        seletor(format!("sessao-como-conheceu-{GALERIA}")),
+    );
+    assert_eq!(como.center().y, antes_l.center().y, "na mesma linha");
+    assert!(
+        como.left() >= antes_l.right() && como.left() - antes_l.right() < gpui_kit::px(40.),
+        "Como conheceu encosta na Situação ({antes_l:?} → {como:?})"
+    );
+    assert_eq!(
+        e.app(cx, |app, _w, cx| app
+            .sessoes
+            .read(cx)
+            .como_conheceu_na_tabela(cx)),
+        vec![Some("Instagram".to_string()), Some("Rádio".to_string())]
+    );
+    let mut visual = VisualTestContext::from_window(e.raiz.into(), cx);
 
     // 🖱️ A roda horizontal sobre a parte que rola — pouco, para a Situação
     // seguir à vista (o kit só desenha as colunas visíveis).
