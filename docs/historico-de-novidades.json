@@ -1,5 +1,16 @@
 [
   {
+    "versao": "0.1.212",
+    "data": "2026-12-21",
+    "titulo": "Na lista de sessões, uma coluna nova mostra como cada cliente conheceu o estúdio.",
+    "importante": false,
+    "novidades": [
+      "Coluna \"Como conheceu\" logo depois de \"Situação\" na lista de sessões: Instagram, Google, indicação de amigo, parceiro e as outras respostas do cadastro da sessão. Em \"Outro\", aparece o que foi digitado; sem resposta, um traço.",
+      "Clique no título da coluna para ordenar por ela e ver juntas as sessões que vieram do mesmo lugar."
+    ],
+    "por_que_atualizar": "Para saber, na própria lista, de onde vêm os clientes de cada dia sem abrir sessão por sessão."
+  },
+  {
     "versao": "0.1.211",
     "data": "2026-12-18",
     "titulo": "Projeção vintage no VintageLightbox de sempre: vídeos de projetor antigo com as fotos das sessões, para o TikTok, o Instagram e o YouTube.",
