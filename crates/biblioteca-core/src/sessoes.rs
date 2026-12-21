@@ -333,6 +333,11 @@ pub struct SessaoFotografica {
     /// 📍 Onde a sessão foi feita (18/out/2026). Mudança interna — nunca sai
     /// para o cliente.
     pub local: crate::local::LocalDaSessao,
+    /// 📣 **Como o cliente conheceu o estúdio, já no texto da tela**
+    /// ("Instagram", "Indicação de amigo", o que foi digitado em "Outro"…).
+    /// `None` = o assistente não perguntou ou ninguém respondeu. Quem traduz o
+    /// valor da API é a tela, que conhece a lista fixa.
+    pub como_conheceu: Option<String>,
 }
 
 impl SessaoFotografica {
@@ -1068,6 +1073,7 @@ mod testes {
     fn sessao(titulo: &str) -> SessaoFotografica {
         SessaoFotografica {
             local: Default::default(),
+            como_conheceu: None,
             sem_estudio: false,
             fotolivro: None,
             id: titulo.to_string(),
@@ -1507,6 +1513,7 @@ mod testes_do_periodo {
     fn sessao(id: &str, criada_em_iso: &str) -> SessaoFotografica {
         SessaoFotografica {
             local: Default::default(),
+            como_conheceu: None,
             sem_estudio: false,
             fotolivro: None,
             id: id.into(),

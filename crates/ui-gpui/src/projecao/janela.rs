@@ -2931,6 +2931,7 @@ mod testes {
             fotolivro: None,
             sem_estudio: false,
             local: Default::default(),
+            como_conheceu: None,
         }
     }
 

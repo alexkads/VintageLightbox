@@ -270,6 +270,7 @@ mod testes {
     fn sessao(titulo: &str) -> SessaoFotografica {
         SessaoFotografica {
             local: Default::default(),
+            como_conheceu: None,
             id: titulo.into(),
             titulo: titulo.into(),
             email: None,

@@ -1082,6 +1082,10 @@ impl Sessoes {
                 // caixa nenhum enquanto ninguém a corrigir.
                 sem_estudio: g.estudio_id.is_none(),
                 local: local_da_galeria(g),
+                como_conheceu: super::nova::associacoes::texto_de_como_conheceu(
+                    g.como_conheceu.as_deref(),
+                    g.como_conheceu_detalhe.as_deref(),
+                ),
                 id: g.id.clone(),
                 titulo: g.titulo.clone(),
                 email: g.email.clone(),
@@ -1435,6 +1439,12 @@ impl Sessoes {
     #[cfg(test)]
     pub(crate) fn titulos_na_tabela(&self, cx: &App) -> Vec<String> {
         self.tabela.read(cx).delegate().titulos()
+    }
+
+    /// 🧪 A coluna "Como conheceu", na ordem da tabela.
+    #[cfg(test)]
+    pub(crate) fn como_conheceu_na_tabela(&self, cx: &App) -> Vec<Option<String>> {
+        self.tabela.read(cx).delegate().como_conheceu()
     }
 
     /// 🧪 A frase de erro da tela.

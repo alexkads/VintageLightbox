@@ -132,6 +132,7 @@ fn sessao(id: &str, titulo: &str, levadas: u32, caixa: Option<PagoNoCaixa>) -> S
         fotolivro: None,
         sem_estudio: false,
         local: LocalDaSessao::Estudio,
+        como_conheceu: None,
     }
 }
 

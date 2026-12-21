@@ -968,6 +968,7 @@ mod testes {
             fotolivro: None,
             sem_estudio: false,
             local: biblioteca_core::local::LocalDaSessao::Estudio,
+            como_conheceu: None,
         };
         let linha = linha(&s, 0);
         assert_eq!(linha.len(), COLUNAS.len());

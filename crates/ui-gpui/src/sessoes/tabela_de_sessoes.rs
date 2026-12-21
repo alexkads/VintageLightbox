@@ -43,6 +43,9 @@ enum Col {
     Galeria,
     Contato,
     Situacao,
+    /// 📣 Como o cliente conheceu o estúdio (dono, 21/dez/2026: *"uma coluna
+    /// de como o cliente nos conheceu ao lado da coluna Situação"*).
+    ComoConheceu,
     Levadas,
     AVenda,
     Compradas,
@@ -57,10 +60,11 @@ enum Col {
 }
 
 impl Col {
-    const TODAS: [Col; 13] = [
+    const TODAS: [Col; 14] = [
         Col::Galeria,
         Col::Contato,
         Col::Situacao,
+        Col::ComoConheceu,
         Col::Levadas,
         Col::AVenda,
         Col::Compradas,
@@ -78,6 +82,7 @@ impl Col {
             Col::Galeria => "Galeria",
             Col::Contato => "Contato",
             Col::Situacao => "Situação",
+            Col::ComoConheceu => "Como conheceu",
             Col::Levadas => "Levadas",
             Col::AVenda => "À venda",
             Col::Compradas => "Compradas",
@@ -98,6 +103,7 @@ impl Col {
             Col::Galeria => 216.,
             Col::Contato => 236.,
             Col::Situacao => 200.,
+            Col::ComoConheceu => 180.,
             Col::Levadas | Col::AVenda => 100.,
             Col::Compradas => 120.,
             Col::Balcao | Col::PosVenda => 128.,
@@ -112,7 +118,7 @@ impl Col {
     fn a_direita(self) -> bool {
         !matches!(
             self,
-            Col::Galeria | Col::Contato | Col::Situacao | Col::Lixeira
+            Col::Galeria | Col::Contato | Col::Situacao | Col::ComoConheceu | Col::Lixeira
         )
     }
 
@@ -134,6 +140,13 @@ impl Col {
         match self {
             Col::Galeria => a.titulo.to_lowercase().cmp(&b.titulo.to_lowercase()),
             Col::Situacao => a.situacao(agora).cmp(&b.situacao(agora)),
+            // Sem resposta vai para o fim na ordem crescente.
+            Col::ComoConheceu => match (&a.como_conheceu, &b.como_conheceu) {
+                (Some(x), Some(y)) => x.to_lowercase().cmp(&y.to_lowercase()),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
+            },
             Col::Levadas => a.fotos.levadas_no_balcao.cmp(&b.fotos.levadas_no_balcao),
             Col::AVenda => a.fotos.disponiveis.cmp(&b.fotos.disponiveis),
             Col::Compradas => a.fotos.compradas.cmp(&b.fotos.compradas),
@@ -231,6 +244,15 @@ impl SessoesNaTabela {
     #[cfg(test)]
     pub(crate) fn titulos(&self) -> Vec<String> {
         self.linhas.iter().map(|s| s.titulo.clone()).collect()
+    }
+
+    /// 🧪 A coluna "Como conheceu", na ordem da tabela.
+    #[cfg(test)]
+    pub(crate) fn como_conheceu(&self) -> Vec<Option<String>> {
+        self.linhas
+            .iter()
+            .map(|s| s.como_conheceu.clone())
+            .collect()
     }
 }
 
@@ -403,6 +425,19 @@ impl TableDelegate for SessoesNaTabela {
                     )
                 })
                 .into_any_element(),
+            Col::ComoConheceu => celula
+                .debug_selector({
+                    let id = sessao.id.clone();
+                    move || format!("sessao-como-conheceu-{id}")
+                })
+                .when(sessao.como_conheceu.is_none(), |d| d.text_color(apagado))
+                .child(
+                    div()
+                        .w_full()
+                        .truncate()
+                        .child(sessao.como_conheceu.clone().unwrap_or_else(|| "—".into())),
+                )
+                .into_any_element(),
             Col::Levadas => celula
                 .child(sessao.fotos.levadas_no_balcao.to_string())
                 .into_any_element(),
@@ -478,11 +513,56 @@ impl TableDelegate for SessoesNaTabela {
         };
         match self.coluna(col_ix) {
             Col::Galeria => sessao.titulo.clone(),
+            Col::ComoConheceu => sessao.como_conheceu.clone().unwrap_or_default(),
             Col::Levadas => sessao.fotos.levadas_no_balcao.to_string(),
             Col::AVenda => sessao.fotos.disponiveis.to_string(),
             Col::Compradas => sessao.fotos.compradas.to_string(),
             Col::Criada => sessao.criada_em_iso.clone(),
             _ => String::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    fn sessao(titulo: &str, como: Option<&str>) -> SessaoFotografica {
+        SessaoFotografica {
+            id: titulo.into(),
+            titulo: titulo.into(),
+            email: None,
+            whatsapp: None,
+            criada_em_iso: "2026-12-21".into(),
+            expira_em: None,
+            user_id: None,
+            fotos: Default::default(),
+            totais: None,
+            caixa: None,
+            fotolivro: None,
+            sem_estudio: false,
+            local: Default::default(),
+            como_conheceu: como.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn como_conheceu_vem_logo_depois_da_situacao() {
+        let i = Col::TODAS.iter().position(|c| *c == Col::Situacao).unwrap();
+        assert_eq!(Col::TODAS[i + 1], Col::ComoConheceu);
+        assert_eq!(Col::ComoConheceu.titulo(), "Como conheceu");
+        assert!(Col::ComoConheceu.ordenavel());
+        assert!(!Col::ComoConheceu.a_direita());
+    }
+
+    #[test]
+    fn ordenar_por_como_conheceu_deixa_quem_nao_respondeu_no_fim() {
+        let a = sessao("a", Some("Instagram"));
+        let b = sessao("b", None);
+        let c = sessao("c", Some("Google"));
+        let mut lista = [&a, &b, &c];
+        lista.sort_by(|x, y| Col::ComoConheceu.comparar(x, y, 0));
+        let titulos: Vec<_> = lista.iter().map(|s| s.titulo.as_str()).collect();
+        assert_eq!(titulos, ["c", "a", "b"]);
     }
 }
