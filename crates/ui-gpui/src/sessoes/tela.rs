@@ -1086,6 +1086,11 @@ impl Sessoes {
                     g.como_conheceu.as_deref(),
                     g.como_conheceu_detalhe.as_deref(),
                 ),
+                // 🤝 Só vale com a resposta "Parceiro", como o site grava.
+                parceiro: g
+                    .parceiro_nome
+                    .clone()
+                    .filter(|_| g.como_conheceu.as_deref() == Some("parceiro")),
                 id: g.id.clone(),
                 titulo: g.titulo.clone(),
                 email: g.email.clone(),

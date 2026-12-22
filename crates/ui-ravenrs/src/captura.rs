@@ -133,6 +133,7 @@ fn sessao(id: &str, titulo: &str, levadas: u32, caixa: Option<PagoNoCaixa>) -> S
         sem_estudio: false,
         local: LocalDaSessao::Estudio,
         como_conheceu: None,
+        parceiro: None,
     }
 }
 

@@ -271,6 +271,7 @@ mod testes {
         SessaoFotografica {
             local: Default::default(),
             como_conheceu: None,
+            parceiro: None,
             id: titulo.into(),
             titulo: titulo.into(),
             email: None,

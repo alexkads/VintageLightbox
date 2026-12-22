@@ -1731,6 +1731,9 @@ struct GaleriaDoPainelDaApi {
     como_conheceu_detalhe: Option<String>,
     #[serde(default)]
     parceiro_id: Option<String>,
+    /// 🤝 Só a lista manda, e só a API de dez/2026 em diante.
+    #[serde(default)]
+    parceiro_nome: Option<String>,
     /// 📍 `ESTUDIO` ou `EXTERNO` (18/out/2026). Ausente na API de antes.
     #[serde(default)]
     local: Option<String>,
@@ -1842,6 +1845,7 @@ impl From<GaleriaDoPainelDaApi> for GaleriaDoPainel {
             como_conheceu: g.como_conheceu,
             como_conheceu_detalhe: g.como_conheceu_detalhe,
             parceiro_id: g.parceiro_id,
+            parceiro_nome: g.parceiro_nome,
             local: g.local,
         }
     }
@@ -2694,11 +2698,15 @@ mod tests {
             "email": null,
             "whatsapp": null,
             "produto_id": "p1",
-            "criada_em": "2026-10-04T01:15:44Z"
+            "criada_em": "2026-10-04T01:15:44Z",
+            "parceiro_nome": "Pousada do Vale"
         }))
         .expect("galeria da API")
         .into();
         assert_eq!(a_noite.criada_em_iso, "2026-10-03");
+        // 🤝 O nome do parceiro chega; na API anterior ao campo, é "não sei".
+        assert_eq!(a_noite.parceiro_nome.as_deref(), Some("Pousada do Vale"));
+        assert_eq!(galerias[0].parceiro_nome, None);
         assert_eq!(galerias[0].fotos.levadas_no_balcao, 4);
         assert_eq!(galerias[0].fotos.disponiveis, 8);
         assert_eq!(

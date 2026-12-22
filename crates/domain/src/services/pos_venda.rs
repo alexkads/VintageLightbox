@@ -286,6 +286,9 @@ pub struct GaleriaDoPainel {
     pub como_conheceu: Option<String>,
     pub como_conheceu_detalhe: Option<String>,
     pub parceiro_id: Option<String>,
+    /// 🤝 O nome do parceiro, que só a **lista** de sessões manda (#108).
+    /// `None` = sem parceiro, ou API anterior ao campo.
+    pub parceiro_nome: Option<String>,
     /// 📍 Onde a sessão foi feita — `ESTUDIO` ou `EXTERNO`, como o site
     /// escreve (18/out/2026). `None` = API anterior ao campo: vale o estúdio.
     /// Quem lê para o tipo é `biblioteca_core::local`.
@@ -572,6 +575,10 @@ impl GaleriaDoPainel {
     pub fn aplicar(&mut self, mudanca: &MudancaDaGaleria) {
         if let Some(titulo) = &mudanca.titulo {
             self.titulo = titulo.clone();
+        }
+        // 🤝 O nome é do parceiro de antes; o do novo vem na próxima leitura.
+        if (mudanca.parceiro_id.as_ref()).is_some_and(|novo| *novo != self.parceiro_id) {
+            self.parceiro_nome = None;
         }
         for (destino, origem) in [
             (&mut self.email, &mudanca.email),
@@ -1473,6 +1480,23 @@ mod tests {
         assert_eq!(primeiro.nota, Some(Some(3)));
         assert_eq!(primeiro.estado, Some(EstadoNoBalcao::LevadaNoBalcao));
         assert_eq!(primeiro.rejeitada, Some(true));
+    }
+
+    #[test]
+    fn trocar_o_parceiro_apaga_o_nome_do_anterior() {
+        let mut g = GaleriaDoPainel {
+            parceiro_id: Some("p1".into()),
+            parceiro_nome: Some("Pousada".into()),
+            ..Default::default()
+        };
+        let com = |id: Option<&str>| MudancaDaGaleria {
+            parceiro_id: Some(id.map(Into::into)),
+            ..Default::default()
+        };
+        g.aplicar(&com(Some("p1")));
+        assert_eq!(g.parceiro_nome.as_deref(), Some("Pousada"));
+        g.aplicar(&com(Some("p2")));
+        assert_eq!(g.parceiro_nome, None);
     }
 
     /// 📴 A grade da sessão aberta sem rede mostra o que a fila guardou.

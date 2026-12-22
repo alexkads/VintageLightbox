@@ -2932,6 +2932,7 @@ mod testes {
             sem_estudio: false,
             local: Default::default(),
             como_conheceu: None,
+            parceiro: None,
         }
     }
 

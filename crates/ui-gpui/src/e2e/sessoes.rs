@@ -647,3 +647,46 @@ fn as_duas_primeiras_colunas_ficam_congeladas_na_rolagem_horizontal(cx: &mut Tes
         assert_eq!(app.focos_perdidos, 0, "o foco não caiu com a tabela");
     });
 }
+
+/// 🤝 **"Parceiro" diz qual** (dono, 22/dez/2026): o nome vem embaixo da
+/// resposta, dentro da linha; a sessão de outra origem não mostra parceiro.
+#[gpui_kit::test]
+fn como_conheceu_por_parceiro_mostra_o_nome_dele(cx: &mut TestAppContext) {
+    let e = abrir_o_app(
+        cx,
+        Cenario {
+            site: Box::new(|site| {
+                let mut galerias = site.galerias.lock().unwrap();
+                galerias[0].como_conheceu = Some("parceiro".into());
+                galerias[0].parceiro_nome = Some("Pousada do Vale".into());
+                // Nome que sobrou de outra resposta não aparece.
+                galerias[1].parceiro_nome = Some("Hotel Serra".into());
+            }),
+            ..Default::default()
+        },
+    );
+    e.entrar_na_conta(cx);
+    e.app(cx, |app, _window, cx| {
+        app.sessoes
+            .update(cx, |tela, cx| tela.escolher_periodo_para_teste(None, cx));
+    });
+    e.esperar(cx);
+    let mut visual = VisualTestContext::from_window(e.raiz.into(), cx);
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(800.)));
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+
+    let seletor = |nome: String| -> &'static str { Box::leak(nome.into_boxed_str()) };
+    let celula = visual
+        .debug_bounds(seletor(format!("sessao-como-conheceu-{GALERIA}")))
+        .expect("a célula está desenhada");
+    let nome = visual
+        .debug_bounds(seletor(format!("sessao-parceiro-{GALERIA}")))
+        .expect("o nome do parceiro está desenhado");
+    assert!(
+        nome.top() > celula.top() && nome.bottom() <= celula.bottom(),
+        "o nome cabe na linha ({celula:?} ⊇ {nome:?})"
+    );
+    assert!(nome.center().y > celula.center().y, "embaixo da resposta");
+    assert!(visual.debug_bounds("sessao-parceiro-g2").is_none());
+}

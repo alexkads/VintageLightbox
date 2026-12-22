@@ -345,6 +345,7 @@ pub fn recortar(
             sem_estudio: g.estudio_id.is_none(),
             local: local_da_galeria(g),
             como_conheceu: None,
+            parceiro: None,
             id: g.id.clone(),
             titulo: g.titulo.clone(),
             email: g.email.clone(),
