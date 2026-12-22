@@ -1,5 +1,16 @@
 [
   {
+    "versao": "0.1.213",
+    "data": "2026-12-22",
+    "titulo": "Na lista de sessões, \"Como conheceu\" agora diz qual parceiro indicou o cliente.",
+    "importante": false,
+    "novidades": [
+      "Quando o cliente veio por um parceiro, o nome dele aparece logo abaixo de \"Parceiro\", na coluna \"Como conheceu\" da lista de sessões.",
+      "Ao ordenar por essa coluna, as sessões do mesmo parceiro ficam juntas."
+    ],
+    "por_que_atualizar": "Para saber, na própria lista, qual parceiro trouxe cada cliente, sem abrir sessão por sessão."
+  },
+  {
     "versao": "0.1.212",
     "data": "2026-12-21",
     "titulo": "Na lista de sessões, uma coluna nova mostra como cada cliente conheceu o estúdio.",
