@@ -142,7 +142,12 @@ impl Col {
             Col::Situacao => a.situacao(agora).cmp(&b.situacao(agora)),
             // Sem resposta vai para o fim na ordem crescente.
             Col::ComoConheceu => match (&a.como_conheceu, &b.como_conheceu) {
-                (Some(x), Some(y)) => x.to_lowercase().cmp(&y.to_lowercase()),
+                // Mesma resposta: as do mesmo parceiro ficam juntas.
+                (Some(x), Some(y)) => (x.to_lowercase().cmp(&y.to_lowercase())).then_with(|| {
+                    let nome =
+                        |s: &SessaoFotografica| s.parceiro.as_ref().map(|p| p.to_lowercase());
+                    nome(a).cmp(&nome(b))
+                }),
                 (Some(_), None) => Ordering::Less,
                 (None, Some(_)) => Ordering::Greater,
                 (None, None) => Ordering::Equal,
@@ -430,6 +435,9 @@ impl TableDelegate for SessoesNaTabela {
                     let id = sessao.id.clone();
                     move || format!("sessao-como-conheceu-{id}")
                 })
+                .flex_col()
+                .items_start()
+                .justify_center()
                 .when(sessao.como_conheceu.is_none(), |d| d.text_color(apagado))
                 .child(
                     div()
@@ -437,6 +445,19 @@ impl TableDelegate for SessoesNaTabela {
                         .truncate()
                         .child(sessao.como_conheceu.clone().unwrap_or_else(|| "—".into())),
                 )
+                // 🤝 Qual parceiro, embaixo (dono, 22/dez/2026).
+                .children(sessao.parceiro.clone().map(|nome| {
+                    div()
+                        .debug_selector({
+                            let id = sessao.id.clone();
+                            move || format!("sessao-parceiro-{id}")
+                        })
+                        .w_full()
+                        .truncate()
+                        .text_xs()
+                        .text_color(apagado)
+                        .child(nome)
+                }))
                 .into_any_element(),
             Col::Levadas => celula
                 .child(sessao.fotos.levadas_no_balcao.to_string())
@@ -513,7 +534,12 @@ impl TableDelegate for SessoesNaTabela {
         };
         match self.coluna(col_ix) {
             Col::Galeria => sessao.titulo.clone(),
-            Col::ComoConheceu => sessao.como_conheceu.clone().unwrap_or_default(),
+            Col::ComoConheceu => [&sessao.como_conheceu, &sessao.parceiro]
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" · "),
             Col::Levadas => sessao.fotos.levadas_no_balcao.to_string(),
             Col::AVenda => sessao.fotos.disponiveis.to_string(),
             Col::Compradas => sessao.fotos.compradas.to_string(),
@@ -543,6 +569,7 @@ mod testes {
             sem_estudio: false,
             local: Default::default(),
             como_conheceu: como.map(str::to_string),
+            parceiro: None,
         }
     }
 
@@ -553,6 +580,22 @@ mod testes {
         assert_eq!(Col::ComoConheceu.titulo(), "Como conheceu");
         assert!(Col::ComoConheceu.ordenavel());
         assert!(!Col::ComoConheceu.a_direita());
+    }
+
+    #[test]
+    fn ordenar_por_como_conheceu_junta_as_do_mesmo_parceiro() {
+        let com = |titulo: &str, nome: Option<&str>| SessaoFotografica {
+            parceiro: nome.map(str::to_string),
+            ..sessao(titulo, Some("Parceiro"))
+        };
+        let a = com("a", Some("Pousada"));
+        let b = com("b", Some("hotel"));
+        let c = com("c", Some("Pousada"));
+        let d = com("d", None);
+        let mut lista = [&a, &b, &c, &d];
+        lista.sort_by(|x, y| Col::ComoConheceu.comparar(x, y, 0));
+        let titulos: Vec<_> = lista.iter().map(|s| s.titulo.as_str()).collect();
+        assert_eq!(titulos, ["d", "b", "a", "c"]);
     }
 
     #[test]

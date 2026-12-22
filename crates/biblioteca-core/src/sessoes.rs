@@ -338,6 +338,8 @@ pub struct SessaoFotografica {
     /// `None` = o assistente não perguntou ou ninguém respondeu. Quem traduz o
     /// valor da API é a tela, que conhece a lista fixa.
     pub como_conheceu: Option<String>,
+    /// 🤝 Quando a resposta é "Parceiro", o nome dele (#108).
+    pub parceiro: Option<String>,
 }
 
 impl SessaoFotografica {
@@ -1074,6 +1076,7 @@ mod testes {
         SessaoFotografica {
             local: Default::default(),
             como_conheceu: None,
+            parceiro: None,
             sem_estudio: false,
             fotolivro: None,
             id: titulo.to_string(),
@@ -1514,6 +1517,7 @@ mod testes_do_periodo {
         SessaoFotografica {
             local: Default::default(),
             como_conheceu: None,
+            parceiro: None,
             sem_estudio: false,
             fotolivro: None,
             id: id.into(),
